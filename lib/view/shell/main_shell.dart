@@ -5,11 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../event_bus/event_bus_layer.dart';
 import '../screens/add_medication_screen.dart';
 import '../screens/home_screen.dart';
-import '../screens/injection_map_screen.dart';
-import '../screens/report_screen.dart';
 import '../theme/app_theme.dart';
 
-/// [View Layer] 3개 핵심 탭(오늘 / 주사 맵 / 리포트) 및 EventBus 기반 전역 3초 Undo 스낵바 호스트
+/// [View Layer] 하단 탭 없는 원페이지(One-Page) 루트 셸 및 EventBus 전역 스낵바 호스트
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
@@ -23,7 +21,6 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  int _currentIndex = 0;
   late final StreamSubscription<AppEvent> _eventSubscription;
 
   @override
@@ -91,11 +88,6 @@ class _MainShellState extends State<MainShell> {
             ),
           );
 
-      case LowStockAlertEvent():
-        // 투약 완료 Undo 스낵바를 덮어쓰지 않고, 약품 추가 등으로 재고 부족이 감지된 경우 표시
-        // (투약 완료 직후에는 홈 상단 빨간 경고 배너가 즉시 노출됨)
-        break;
-
       case MedicationAddedEvent():
         messenger
           ..hideCurrentSnackBar()
@@ -124,9 +116,39 @@ class _MainShellState extends State<MainShell> {
             ),
           );
 
+      case AvoidedSiteToggledEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text(
+                event.isAvoided
+                    ? '${event.site.labelKo} 부위를 피하기로 표시했어요. 다음 추천에서 제외돼요.'
+                    : '${event.site.labelKo} 피하기 표시를 해제했어요.',
+              ),
+            ),
+          );
+
+      case FamilyJoinedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 3),
+              content: Text(
+                event.isNewFamily
+                    ? '새 가족 초대 코드(${event.family.inviteCode})가 발급되었어요.'
+                    : '가족 그룹(${event.family.inviteCode})에 "${event.member.nickname}"(으)로 합류했어요.',
+              ),
+            ),
+          );
+
+      case LowStockAlertEvent():
       case ObservationNoteRemovedEvent():
       case PetSwitchedEvent():
       case CurrentMemberSwitchedEvent():
+      case FamilyRemoteSyncEvent():
         break;
     }
   }
@@ -144,55 +166,9 @@ class _MainShellState extends State<MainShell> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
-        final screens = [
-          HomeScreen(
-            controller: widget.controller,
-            onOpenAddMedication: _openAddMedication,
-          ),
-          InjectionMapScreen(
-            controller: widget.controller,
-            onOpenAddMedication: _openAddMedication,
-          ),
-          ReportScreen(
-            controller: widget.controller,
-          ),
-        ];
-
-        return Scaffold(
-          body: IndexedStack(
-            index: _currentIndex,
-            children: screens,
-          ),
-          bottomNavigationBar: DecoratedBox(
-            decoration: const BoxDecoration(
-              border: Border(
-                top: BorderSide(color: AppColors.border, width: 1),
-              ),
-            ),
-            child: NavigationBar(
-              selectedIndex: _currentIndex,
-              onDestinationSelected: (index) {
-                setState(() => _currentIndex = index);
-              },
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.check_circle_outline_rounded),
-                  selectedIcon: Icon(Icons.check_circle_rounded),
-                  label: '오늘',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.my_location_outlined),
-                  selectedIcon: Icon(Icons.my_location_rounded),
-                  label: '주사 맵',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.assessment_outlined),
-                  selectedIcon: Icon(Icons.assessment_rounded),
-                  label: '리포트',
-                ),
-              ],
-            ),
-          ),
+        return HomeScreen(
+          controller: widget.controller,
+          onOpenAddMedication: _openAddMedication,
         );
       },
     );

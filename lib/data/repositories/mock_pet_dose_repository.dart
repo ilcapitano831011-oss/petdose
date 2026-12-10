@@ -380,6 +380,12 @@ class MockPetDoseRepository implements PetDoseRepository {
   }
 
   @override
+  bool get isRealtimeConnected => false;
+
+  @override
+  Stream<void> get onRemoteChange => const Stream<void>.empty();
+
+  @override
   Family getFamily() => _family;
 
   @override
@@ -401,6 +407,70 @@ class MockPetDoseRepository implements PetDoseRepository {
   }
 
   @override
+  Future<Family> createFamily({required String nickname}) async {
+    final trimmed = nickname.trim().isEmpty ? '보호자' : nickname.trim();
+    final code = _generate6CharCode();
+    _family = Family(
+      id: nextId('fam'),
+      inviteCode: code,
+      createdAt: DateTime.now(),
+    );
+    final creator = FamilyMember(
+      id: nextId('mem'),
+      familyId: _family.id,
+      userId: nextId('user'),
+      nickname: trimmed,
+    );
+    _members = [creator];
+    _currentMemberId = creator.id;
+    return _family;
+  }
+
+  @override
+  Future<Family?> joinFamilyByCode({
+    required String inviteCode,
+    required String nickname,
+  }) async {
+    final normalized = inviteCode.trim().toUpperCase();
+    if (normalized.length != 6) return null;
+
+    final trimmedNick = nickname.trim().isEmpty ? '가족' : nickname.trim();
+    // 데모 모드에서는 6자리 코드 입력 시 해당 코드 가족으로 합류 시뮬레이션
+    _family = Family(
+      id: _family.id,
+      inviteCode: normalized,
+      createdAt: _family.createdAt,
+    );
+
+    final existingIdx = _members.indexWhere((m) => m.nickname == trimmedNick);
+    if (existingIdx != -1) {
+      _currentMemberId = _members[existingIdx].id;
+    } else {
+      final joined = FamilyMember(
+        id: nextId('mem'),
+        familyId: _family.id,
+        userId: nextId('user'),
+        nickname: trimmedNick,
+      );
+      _members = [..._members, joined];
+      _currentMemberId = joined.id;
+    }
+    return _family;
+  }
+
+  String _generate6CharCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final seed = DateTime.now().microsecondsSinceEpoch + _idCounter++;
+    final buffer = StringBuffer();
+    var value = seed;
+    for (int i = 0; i < 6; i++) {
+      buffer.write(chars[value % chars.length]);
+      value = (value ~/ chars.length) + 17 * (i + 1);
+    }
+    return buffer.toString();
+  }
+
+  @override
   List<Pet> getPets() => List.unmodifiable(_pets);
 
   @override
@@ -409,6 +479,12 @@ class MockPetDoseRepository implements PetDoseRepository {
       if (pet.id == petId) return pet;
     }
     return null;
+  }
+
+  @override
+  Pet updatePet(Pet pet) {
+    _pets = _pets.map((p) => p.id == pet.id ? pet : p).toList();
+    return pet;
   }
 
   @override
@@ -510,4 +586,7 @@ class MockPetDoseRepository implements PetDoseRepository {
     _observationNotes = List.of(_observationNotes)..removeAt(idx);
     return removed;
   }
+
+  @override
+  void dispose() {}
 }

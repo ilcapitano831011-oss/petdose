@@ -105,3 +105,36 @@ class CurrentMemberSwitchedEvent extends AppEvent {
 
   final FamilyMember member;
 }
+
+/// 주사 부위 '부음/피하기' 토글 이벤트
+class AvoidedSiteToggledEvent extends AppEvent {
+  AvoidedSiteToggledEvent({
+    required this.pet,
+    required this.site,
+    required this.isAvoided,
+    super.occurredAt,
+  });
+
+  final Pet pet;
+  final InjectionSite site;
+  final bool isAvoided;
+}
+
+/// 6자리 가족 초대 코드 생성 또는 합류 완료 이벤트
+class FamilyJoinedEvent extends AppEvent {
+  FamilyJoinedEvent({
+    required this.family,
+    required this.member,
+    required this.isNewFamily,
+    super.occurredAt,
+  });
+
+  final Family family;
+  final FamilyMember member;
+  final bool isNewFamily;
+}
+
+/// Supabase Realtime을 통해 다른 가족 기기의 변경사항이 도착했을 때 발생
+class FamilyRemoteSyncEvent extends AppEvent {
+  FamilyRemoteSyncEvent({super.occurredAt});
+}

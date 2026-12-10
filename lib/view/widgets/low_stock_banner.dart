@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/stock_alert.dart';
 import '../theme/app_theme.dart';
 
-/// 홈 화면 최상단 재고 부족(3일 치 이하) 코랄 레드 경고 배너
+/// 원페이지 최상단 슬림 코랄 레드 재고 경고 바 (3일 치 이하일 때만 노출)
 class LowStockBanner extends StatelessWidget {
   const LowStockBanner({
     super.key,
@@ -17,81 +17,36 @@ class LowStockBanner extends StatelessWidget {
     if (alerts.isEmpty) return const SizedBox.shrink();
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
         color: AppColors.coralSoft,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.coralBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.coral,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.warning_amber_rounded,
-                      size: 14,
-                      color: Colors.white,
-                    ),
-                    SizedBox(width: 4),
-                    Text(
-                      '재처방/주문 필요',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                '남은 재고 3일 치 이하 (${alerts.length}건)',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.coralDark,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
           for (int i = 0; i < alerts.length; i++) ...[
             if (i > 0) const SizedBox(height: 6),
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    alerts[i].medication.name,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                const Icon(
+                  Icons.error_outline_rounded,
+                  size: 16,
+                  color: AppColors.coralDark,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  '${alerts[i].medication.formattedStock} · ${alerts[i].formattedDaysRemaining}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.coralDark,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                Expanded(
+                  child: Text(
+                    '${alerts[i].medication.name} · ${alerts[i].formattedDaysRemaining} — 재처방/주문 필요',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.coralDark,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],

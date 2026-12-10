@@ -72,6 +72,7 @@ class ReportService {
         injectionSiteService.findLatestInjectionLog(allLogs);
     final recommendedNextSite = injectionSiteService.recommendNextSite(
       lastInjectionLog?.injectionSite,
+      avoidedSites: pet.avoidedSites.toSet(),
     );
 
     final notes = repository

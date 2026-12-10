@@ -4,7 +4,7 @@ import '../../data/models/models.dart';
 import '../theme/app_theme.dart';
 
 /// 반려동물(강아지/고양이) 등쪽 실루엣 위 4개 주사·피하수액 부위 비주얼 맵.
-/// 직전 부위와 반대쪽 추천 부위를 직관적으로 하이라이트한다.
+/// 직전 부위의 반대쪽 추천 부위(에메랄드)와 부음/피하기 부위(코랄 레드)를 직관적으로 표시한다.
 class PetSilhouetteMap extends StatelessWidget {
   const PetSilhouetteMap({
     super.key,
@@ -12,14 +12,16 @@ class PetSilhouetteMap extends StatelessWidget {
     required this.recommendedSite,
     required this.onSiteTap,
     this.lastUsedSite,
+    this.avoidedSites = const {},
     this.selectedSite,
     this.siteCounts,
-    this.height = 290,
+    this.height = 280,
   });
 
   final PetSpecies species;
   final InjectionSite recommendedSite;
   final InjectionSite? lastUsedSite;
+  final Set<InjectionSite> avoidedSites;
   final InjectionSite? selectedSite;
   final Map<InjectionSite, int>? siteCounts;
   final ValueChanged<InjectionSite> onSiteTap;
@@ -42,7 +44,6 @@ class PetSilhouetteMap extends StatelessWidget {
 
           return Stack(
             children: [
-              // 머리/꼬리 방향 안내 라벨
               Positioned(
                 top: 10,
                 left: 0,
@@ -58,7 +59,6 @@ class PetSilhouetteMap extends StatelessWidget {
                   ),
                 ),
               ),
-              // 좌/우 방위 표시
               const Positioned(
                 left: 12,
                 top: 0,
@@ -91,7 +91,6 @@ class PetSilhouetteMap extends StatelessWidget {
                   ),
                 ),
               ),
-              // 반려동물 등쪽 실루엣 페인터
               Positioned.fill(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
@@ -100,7 +99,6 @@ class PetSilhouetteMap extends StatelessWidget {
                   ),
                 ),
               ),
-              // 4개 인터랙티브 주사 부위 노드
               _buildSitePin(
                 site: InjectionSite.leftShoulder,
                 left: w * 0.25,
@@ -133,13 +131,50 @@ class PetSilhouetteMap extends StatelessWidget {
     required double left,
     required double top,
   }) {
-    final isRecommended = site == recommendedSite;
+    final isAvoided = avoidedSites.contains(site);
+    final isRecommended = site == recommendedSite && !isAvoided;
     final isLastUsed = site == lastUsedSite;
     final isSelected = site == selectedSite;
     final count = siteCounts?[site];
 
-    const pinWidth = 104.0;
+    const pinWidth = 112.0;
     const pinHeight = 56.0;
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color titleColor;
+    final Color subColor;
+    final String subLabel;
+
+    if (isSelected) {
+      bgColor = AppColors.textPrimary;
+      borderColor = AppColors.textPrimary;
+      titleColor = Colors.white;
+      subColor = Colors.white.withValues(alpha: 0.8);
+      subLabel = '선택됨';
+    } else if (isAvoided) {
+      bgColor = AppColors.coralSoft;
+      borderColor = AppColors.coral;
+      titleColor = AppColors.coralDark;
+      subColor = AppColors.coralDark;
+      subLabel = '부음·피하기';
+    } else if (isRecommended) {
+      bgColor = AppColors.emeraldSoft;
+      borderColor = AppColors.emerald;
+      titleColor = AppColors.emeraldDark;
+      subColor = AppColors.emeraldDark;
+      subLabel = '다음 추천';
+    } else {
+      bgColor = AppColors.surface;
+      borderColor = isLastUsed ? AppColors.textSecondary : AppColors.border;
+      titleColor = AppColors.textPrimary;
+      subColor = AppColors.textSecondary;
+      subLabel = isLastUsed
+          ? '직전 투약'
+          : count != null
+              ? '30일 $count회'
+              : '탭하여 선택';
+    }
 
     return Positioned(
       left: left - pinWidth / 2,
@@ -156,21 +191,11 @@ class PetSilhouetteMap extends StatelessWidget {
             duration: const Duration(milliseconds: 180),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
-              color: isSelected
-                  ? AppColors.textPrimary
-                  : isRecommended
-                      ? AppColors.emeraldSoft
-                      : AppColors.surface,
+              color: bgColor,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: isSelected
-                    ? AppColors.textPrimary
-                    : isRecommended
-                        ? AppColors.emerald
-                        : isLastUsed
-                            ? AppColors.textSecondary
-                            : AppColors.border,
-                width: (isRecommended || isSelected) ? 2 : 1,
+                color: borderColor,
+                width: (isRecommended || isSelected || isAvoided) ? 2 : 1,
               ),
               boxShadow: [
                 if (isRecommended || isSelected)
@@ -178,7 +203,7 @@ class PetSilhouetteMap extends StatelessWidget {
                     color: (isSelected
                             ? AppColors.textPrimary
                             : AppColors.emerald)
-                        .withValues(alpha: 0.18),
+                        .withValues(alpha: 0.16),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -191,7 +216,17 @@ class PetSilhouetteMap extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (isRecommended && !isSelected)
+                    if (isAvoided)
+                      Container(
+                        width: 7,
+                        height: 7,
+                        margin: const EdgeInsets.only(right: 4),
+                        decoration: const BoxDecoration(
+                          color: AppColors.coral,
+                          shape: BoxShape.circle,
+                        ),
+                      )
+                    else if (isRecommended && !isSelected)
                       Container(
                         width: 7,
                         height: 7,
@@ -206,32 +241,18 @@ class PetSilhouetteMap extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: isSelected
-                            ? Colors.white
-                            : isRecommended
-                                ? AppColors.emeraldDark
-                                : AppColors.textPrimary,
+                        color: titleColor,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  isRecommended
-                      ? '다음 추천'
-                      : isLastUsed
-                          ? '직전 투약'
-                          : count != null
-                              ? '30일 $count회'
-                              : '탭하여 선택',
+                  subLabel,
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
-                    color: isSelected
-                        ? Colors.white.withValues(alpha: 0.8)
-                        : isRecommended
-                            ? AppColors.emeraldDark
-                            : AppColors.textSecondary,
+                    color: subColor,
                   ),
                 ),
               ],
@@ -240,6 +261,204 @@ class PetSilhouetteMap extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 원페이지 하단 '30일 수의사 요약' 카드에 들어가는 컴팩트 가로형 미니 실루엣 + 4개 상태 점
+class MiniPetSilhouetteSummary extends StatelessWidget {
+  const MiniPetSilhouetteSummary({
+    super.key,
+    required this.species,
+    required this.recommendedSite,
+    required this.lastUsedSite,
+    required this.avoidedSites,
+    required this.onTap,
+  });
+
+  final PetSpecies species;
+  final InjectionSite recommendedSite;
+  final InjectionSite? lastUsedSite;
+  final Set<InjectionSite> avoidedSites;
+  final VoidCallback onTap;
+
+  Color _dotColor(InjectionSite site) {
+    if (avoidedSites.contains(site)) return AppColors.coral;
+    if (site == recommendedSite) return AppColors.emerald;
+    if (site == lastUsedSite) return AppColors.textPrimary;
+    return const Color(0xFF9CA3AF);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      key: const ValueKey('mini_silhouette_trigger'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        height: 98,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.background,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(
+          children: [
+            Expanded(
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _HorizontalMiniPetPainter(
+                  species: species,
+                  leftShoulderColor: _dotColor(InjectionSite.leftShoulder),
+                  rightShoulderColor: _dotColor(InjectionSite.rightShoulder),
+                  leftBackColor: _dotColor(InjectionSite.leftBack),
+                  rightBackColor: _dotColor(InjectionSite.rightBack),
+                ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  '다음: ${recommendedSite.labelKo}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.emeraldDark,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  size: 14,
+                  color: AppColors.textTertiary,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HorizontalMiniPetPainter extends CustomPainter {
+  _HorizontalMiniPetPainter({
+    required this.species,
+    required this.leftShoulderColor,
+    required this.rightShoulderColor,
+    required this.leftBackColor,
+    required this.rightBackColor,
+  });
+
+  final PetSpecies species;
+  final Color leftShoulderColor;
+  final Color rightShoulderColor;
+  final Color leftBackColor;
+  final Color rightBackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cy = size.height / 2;
+    final w = size.width;
+    final fill = Paint()
+      ..color = const Color(0xFFE5E7EB).withValues(alpha: 0.8)
+      ..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..color = const Color(0xFFCBD5E1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3;
+
+    // 머리 (좌측)
+    final headCenter = Offset(w * 0.20, cy);
+    final headR = species == PetSpecies.dog ? 13.0 : 11.5;
+    canvas.drawCircle(headCenter, headR, fill);
+    canvas.drawCircle(headCenter, headR, stroke);
+
+    // 귀
+    if (species == PetSpecies.dog) {
+      for (final dy in [-12.0, 12.0]) {
+        final ear = RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(w * 0.22, cy + dy),
+            width: 12,
+            height: 7,
+          ),
+          const Radius.circular(4),
+        );
+        canvas.drawRRect(ear, fill);
+        canvas.drawRRect(ear, stroke);
+      }
+    } else {
+      final topEar = Path()
+        ..moveTo(w * 0.18, cy - 10)
+        ..lineTo(w * 0.12, cy - 18)
+        ..lineTo(w * 0.24, cy - 10)
+        ..close();
+      final botEar = Path()
+        ..moveTo(w * 0.18, cy + 10)
+        ..lineTo(w * 0.12, cy + 18)
+        ..lineTo(w * 0.24, cy + 10)
+        ..close();
+      canvas.drawPath(topEar, fill);
+      canvas.drawPath(topEar, stroke);
+      canvas.drawPath(botEar, fill);
+      canvas.drawPath(botEar, stroke);
+    }
+
+    // 몸통 (가로 타원)
+    final bodyRect = Rect.fromCenter(
+      center: Offset(w * 0.56, cy),
+      width: w * 0.52,
+      height: species == PetSpecies.dog ? 38 : 34,
+    );
+    final bodyRRect = RRect.fromRectAndRadius(
+      bodyRect,
+      const Radius.circular(18),
+    );
+    canvas.drawRRect(bodyRRect, fill);
+    canvas.drawRRect(bodyRRect, stroke);
+
+    // 꼬리 (우측)
+    final tail = Path()
+      ..moveTo(bodyRect.right, cy)
+      ..quadraticBezierTo(w * 0.90, cy - 6, w * 0.94, cy - 2);
+    canvas.drawPath(
+      tail,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.2
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // 4개 부위 컬러 점 (위=좌, 아래=우 / 앞=어깨, 뒤=등)
+    void drawDot(Offset pos, Color color) {
+      canvas.drawCircle(
+        pos,
+        5.5,
+        Paint()..color = Colors.white,
+      );
+      canvas.drawCircle(
+        pos,
+        4.2,
+        Paint()..color = color,
+      );
+    }
+
+    drawDot(Offset(w * 0.44, cy - 9), leftShoulderColor);
+    drawDot(Offset(w * 0.44, cy + 9), rightShoulderColor);
+    drawDot(Offset(w * 0.68, cy - 9), leftBackColor);
+    drawDot(Offset(w * 0.68, cy + 9), rightBackColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _HorizontalMiniPetPainter oldDelegate) {
+    return oldDelegate.species != species ||
+        oldDelegate.leftShoulderColor != leftShoulderColor ||
+        oldDelegate.rightShoulderColor != rightShoulderColor ||
+        oldDelegate.leftBackColor != leftBackColor ||
+        oldDelegate.rightBackColor != rightBackColor;
   }
 }
 
@@ -268,7 +487,6 @@ class _PetDorsalSilhouettePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
 
-    // 1. 몸통 (등쪽 타원형 토르소)
     final torsoRect = Rect.fromCenter(
       center: Offset(cx, h * 0.56),
       width: species == PetSpecies.dog ? 96 : 82,
@@ -281,13 +499,11 @@ class _PetDorsalSilhouettePainter extends CustomPainter {
     canvas.drawRRect(torsoRRect, bodyFill);
     canvas.drawRRect(torsoRRect, bodyStroke);
 
-    // 2. 머리
     final headCenter = Offset(cx, h * 0.19);
     final headRadius = species == PetSpecies.dog ? 24.0 : 21.0;
     canvas.drawCircle(headCenter, headRadius, bodyFill);
     canvas.drawCircle(headCenter, headRadius, bodyStroke);
 
-    // 3. 귀 (강아지: 둥글게 늘어진 귀 / 고양이: 뾰족한 삼각 귀)
     if (species == PetSpecies.dog) {
       final leftEar = RRect.fromRectAndRadius(
         Rect.fromCenter(
@@ -326,7 +542,6 @@ class _PetDorsalSilhouettePainter extends CustomPainter {
       canvas.drawPath(rightEarPath, bodyStroke);
     }
 
-    // 4. 꼬리
     final tailPath = Path()
       ..moveTo(cx, h * 0.84)
       ..quadraticBezierTo(
@@ -344,7 +559,6 @@ class _PetDorsalSilhouettePainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
-    // 5. 척추 중앙선 점선 가이드 (좌/우 구분 시각화)
     double y = h * 0.32;
     while (y < h * 0.80) {
       canvas.drawLine(Offset(cx, y), Offset(cx, y + 6), spineLine);

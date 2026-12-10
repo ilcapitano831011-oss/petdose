@@ -52,6 +52,8 @@ class DoseService {
   /// 특정 날짜(기본: 오늘)의 시간대별 투약 카드 목록 생성
   List<TodayDoseItem> getTodaySchedule(String petId, {DateTime? now}) {
     final targetDate = now ?? DateTime.now();
+    final pet = repository.getPetById(petId);
+    final avoidedSites = pet?.avoidedSites.toSet() ?? const <InjectionSite>{};
     final medications = repository.getMedicationsForPet(petId);
     final allLogs = repository.getDoseLogsForPet(petId);
 
@@ -63,7 +65,10 @@ class DoseService {
           ? injectionSiteService.findLatestInjectionLog(medLogs)
           : null;
       final recommendedSite = med.type.requiresInjectionSite
-          ? injectionSiteService.recommendNextSite(lastInjectionLog?.injectionSite)
+          ? injectionSiteService.recommendNextSite(
+              lastInjectionLog?.injectionSite,
+              avoidedSites: avoidedSites,
+            )
           : null;
       final daysRemaining = inventoryService.calculateDaysRemaining(med);
       final lowStock = inventoryService.isLowStock(med);
@@ -129,12 +134,17 @@ class DoseService {
       }
     }
 
-    // 주사/수액인데 부위가 지정되지 않은 경우 추천 부위 자동 적용
+    // 주사/수액인데 부위가 지정되지 않은 경우 추천 부위 자동 적용 (피하기 부위 제외)
     var resolvedSite = injectionSite;
     if (medication.type.requiresInjectionSite && resolvedSite == null) {
+      final pet = repository.getPetById(medication.petId);
+      final avoidedSites = pet?.avoidedSites.toSet() ?? const <InjectionSite>{};
       final medLogs = repository.getDoseLogsForMedication(medicationId);
       final latest = injectionSiteService.findLatestInjectionLog(medLogs);
-      resolvedSite = injectionSiteService.recommendNextSite(latest?.injectionSite);
+      resolvedSite = injectionSiteService.recommendNextSite(
+        latest?.injectionSite,
+        avoidedSites: avoidedSites,
+      );
     }
 
     final createdLog = repository.addDoseLog(

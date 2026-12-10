@@ -4,25 +4,35 @@ import '../../data/models/models.dart';
 class InjectionSiteService {
   const InjectionSiteService();
 
+  static const List<InjectionSite> _rotationOrder = [
+    InjectionSite.leftShoulder,
+    InjectionSite.rightShoulder,
+    InjectionSite.leftBack,
+    InjectionSite.rightBack,
+  ];
+
   /// 직전 투약 부위를 기준으로 다음 반대쪽 부위를 자동 추천한다.
   ///
   /// 로테이션 규칙 (매 회 좌↔우 반대쪽 + 어깨/등 교대):
-  /// - 왼쪽 어깨 → 오른쪽 어깨
-  /// - 오른쪽 어깨 → 왼쪽 등
-  /// - 왼쪽 등 → 오른쪽 등
-  /// - 오른쪽 등 → 왼쪽 어깨
-  InjectionSite recommendNextSite(InjectionSite? lastSite) {
-    switch (lastSite) {
-      case InjectionSite.leftShoulder:
-        return InjectionSite.rightShoulder;
-      case InjectionSite.rightShoulder:
-        return InjectionSite.leftBack;
-      case InjectionSite.leftBack:
-        return InjectionSite.rightBack;
-      case InjectionSite.rightBack:
-      case null:
-        return InjectionSite.leftShoulder;
+  /// - 왼쪽 어깨 → 오른쪽 어깨 → 왼쪽 등 → 오른쪽 등 → 왼쪽 어깨
+  ///
+  /// [avoidedSites]에 등록된 부위(부음/통증 주의)는 자동으로 건너뛰고
+  /// 가장 안전한 다음 부위를 추천한다. (4곳 모두 피하기 설정 시 기본 로테이션 반환)
+  InjectionSite recommendNextSite(
+    InjectionSite? lastSite, {
+    Set<InjectionSite> avoidedSites = const {},
+  }) {
+    final startIdx = lastSite == null
+        ? 0
+        : (_rotationOrder.indexOf(lastSite) + 1) % _rotationOrder.length;
+
+    for (int offset = 0; offset < _rotationOrder.length; offset++) {
+      final candidate = _rotationOrder[(startIdx + offset) % _rotationOrder.length];
+      if (!avoidedSites.contains(candidate)) {
+        return candidate;
+      }
     }
+    return _rotationOrder[startIdx];
   }
 
   /// 주어진 로그 목록에서 가장 최근 주사/수액 기록을 반환한다.
