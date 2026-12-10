@@ -1,0 +1,107 @@
+import '../core/core.dart';
+import '../data/data.dart';
+
+/// [EventBus Layer] 앱 전역 상태 변화 도메인 이벤트 기반 클래스
+sealed class AppEvent {
+  AppEvent({DateTime? occurredAt}) : occurredAt = occurredAt ?? DateTime.now();
+
+  final DateTime occurredAt;
+}
+
+/// 투약 완료 이벤트 (원탭 완료 또는 가족 실시간 동기화 수신)
+class DoseCompletedEvent extends AppEvent {
+  DoseCompletedEvent({
+    required this.log,
+    required this.medication,
+    this.isRemoteFamilySync = false,
+    super.occurredAt,
+  });
+
+  final DoseLog log;
+  final Medication medication;
+  final bool isRemoteFamilySync;
+}
+
+/// 3초 실행 취소(Undo) 완료 이벤트
+class DoseUndoneEvent extends AppEvent {
+  DoseUndoneEvent({
+    required this.removedLog,
+    required this.restoredMedication,
+    super.occurredAt,
+  });
+
+  final DoseLog removedLog;
+  final Medication restoredMedication;
+}
+
+/// 중복 투약 방지 차단 이벤트
+class DuplicateDoseBlockedEvent extends AppEvent {
+  DuplicateDoseBlockedEvent({
+    required this.medication,
+    required this.existingLog,
+    super.occurredAt,
+  });
+
+  final Medication medication;
+  final DoseLog existingLog;
+}
+
+/// 재고 3일 치 이하 경고 이벤트 (Phase 3 로컬 알림 트리거와도 연결됨)
+class LowStockAlertEvent extends AppEvent {
+  LowStockAlertEvent({
+    required this.alert,
+    super.occurredAt,
+  });
+
+  final StockAlert alert;
+}
+
+/// 새 약품 등록 이벤트
+class MedicationAddedEvent extends AppEvent {
+  MedicationAddedEvent({
+    required this.medication,
+    super.occurredAt,
+  });
+
+  final Medication medication;
+}
+
+/// 특이사항(증상) 원탭 메모 기록 이벤트
+class ObservationNoteAddedEvent extends AppEvent {
+  ObservationNoteAddedEvent({
+    required this.note,
+    super.occurredAt,
+  });
+
+  final ObservationNote note;
+}
+
+/// 특이사항 메모 삭제 이벤트
+class ObservationNoteRemovedEvent extends AppEvent {
+  ObservationNoteRemovedEvent({
+    required this.note,
+    super.occurredAt,
+  });
+
+  final ObservationNote note;
+}
+
+/// 선택 반려동물 전환 이벤트
+class PetSwitchedEvent extends AppEvent {
+  PetSwitchedEvent({
+    required this.pet,
+    super.occurredAt,
+  });
+
+  final Pet pet;
+}
+
+/// 현재 기록자(가족 구성원) 전환 이벤트
+class CurrentMemberSwitchedEvent extends AppEvent {
+  CurrentMemberSwitchedEvent({
+    required this.member,
+    super.occurredAt,
+  });
+
+  final FamilyMember member;
+}
