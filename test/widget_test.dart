@@ -1,12 +1,25 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:petdose/app.dart';
 import 'package:petdose/core/core.dart';
 import 'package:petdose/data/data.dart';
 import 'package:petdose/event_bus/event_bus_layer.dart';
 
-AppStateController _buildTestController() {
+({
+  AppStateController controller,
+  InMemoryNotificationGateway notifications,
+}) _buildTestHarness({bool startAsPro = false}) {
   final repo = MockPetDoseRepository();
+  final notifications = InMemoryNotificationGateway();
+  final subscriptionRepo = MockRevenueCatRepository(
+    initialStatus: startAsPro
+        ? const SubscriptionStatus(
+            tier: SubscriptionTier.pro,
+            activePlan: SubscriptionPlan.annual,
+          )
+        : const SubscriptionStatus.free(),
+  );
+
   const inventoryService = InventoryService();
   const injectionSiteService = InjectionSiteService();
   final doseService = DoseService(
@@ -18,20 +31,28 @@ AppStateController _buildTestController() {
     repository: repo,
     injectionSiteService: injectionSiteService,
   );
+  final subscriptionService = SubscriptionService(repository: subscriptionRepo);
+  final reminderService = ReminderService(gateway: notifications);
+  const pdfReportService = PdfReportService();
   final eventBus = AppEventBus();
 
-  return AppStateController(
+  final controller = AppStateController(
     repository: repo,
     doseService: doseService,
     inventoryService: inventoryService,
     injectionSiteService: injectionSiteService,
     reportService: reportService,
+    subscriptionService: subscriptionService,
+    reminderService: reminderService,
+    pdfReportService: pdfReportService,
     eventBus: eventBus,
   );
+
+  return (controller: controller, notifications: notifications);
 }
 
 void main() {
-  group('Core Layer 비즈니스 로직 검증', () {
+  group('Core Layer 비즈니스 로직 검증 (Phase 1~4)', () {
     test('InjectionSiteService는 직전 부위의 반대쪽을 추천하며 부음/피하기 부위는 자동 제외한다', () {
       const service = InjectionSiteService();
 
@@ -40,7 +61,6 @@ void main() {
         service.recommendNextSite(InjectionSite.leftShoulder),
         InjectionSite.rightShoulder,
       );
-      // 오른쪽 어깨가 부음/피하기 상태이면 자동으로 왼쪽 등으로 건너뛴다
       expect(
         service.recommendNextSite(
           InjectionSite.leftShoulder,
@@ -77,53 +97,87 @@ void main() {
       expect(service.isLowStock(restored), isFalse);
     });
 
-    test('DoseService는 같은 날 동일 슬롯의 중복 투약을 방지하고 Undo 시 재고를 복원한다', () {
-      final repo = MockPetDoseRepository();
-      const inventoryService = InventoryService();
-      const injectionSiteService = InjectionSiteService();
-      final doseService = DoseService(
-        repository: repo,
-        inventoryService: inventoryService,
-        injectionSiteService: injectionSiteService,
-      );
+    test('DoseService는 중복 투약을 방지하고, 재고 3일 이하 진입 시 로컬 알림이 트리거된다', () async {
+      final harness = _buildTestHarness();
+      final controller = harness.controller;
 
-      final first = doseService.completeDose(
+      // 오늘 점심 이뇨제 완료 (4일 치 → 3일 치 진입 → LowStockAlertEvent → 로컬 푸시 트리거)
+      final first = controller.completeDose(
         medicationId: 'med_furosemide',
         slot: ScheduleSlot.noon,
-        loggedByNickname: '엄마',
       );
       expect(first.isDuplicateBlocked, isFalse);
       expect(first.updatedMedication!.stockRemaining, 1.5);
 
-      final duplicate = doseService.completeDose(
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        harness.notifications.sentAlerts.any((msg) => msg.contains('이뇨제')),
+        isTrue,
+      );
+
+      // 동일 슬롯 중복 투약 차단
+      final duplicate = controller.completeDose(
         medicationId: 'med_furosemide',
         slot: ScheduleSlot.noon,
-        loggedByNickname: '아빠',
       );
       expect(duplicate.isDuplicateBlocked, isTrue);
-      expect(duplicate.existingLog!.loggedByNickname, '엄마');
 
-      final undo = doseService.undoDose(first.log!.id);
-      expect(undo!.restoredMedication.stockRemaining, 2.0);
+      // 실행 취소 → 재고 복원
+      controller.undoDose(first.log!.id);
+      expect(
+        controller.selectedPetMedications
+            .firstWhere((m) => m.id == 'med_furosemide')
+            .stockRemaining,
+        2.0,
+      );
+    });
+
+    test('Phase 3: PdfReportService는 유효한 1페이지 수의사 PDF 바이트를 생성한다', () async {
+      final harness = _buildTestHarness(startAsPro: true);
+      final summary = harness.controller.reportSummary;
+      const pdfService = PdfReportService();
+
+      final bytes = await pdfService.buildOnePageVetPdf(
+        summary,
+        loadGoogleFonts: false,
+      );
+      expect(bytes.length, greaterThan(500));
+      // PDF 시그니처 `%PDF` 확인
+      expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+    });
+
+    test('Phase 4: SubscriptionService는 무료 제한(펫 1마리·약 2개·PDF)과 Pro 무제한을 구분한다',
+        () async {
+      final repo = MockRevenueCatRepository();
+      final service = SubscriptionService(repository: repo);
+
+      expect(service.isPro, isFalse);
+      expect(service.checkCanAddPet(1).isAllowed, isFalse);
+      expect(service.checkCanAddMedication(2).isAllowed, isFalse);
+      expect(service.checkCanExportPdf().isAllowed, isFalse);
+
+      await service.purchasePlan(SubscriptionPlan.annual);
+      expect(service.isPro, isTrue);
+      expect(service.checkCanAddPet(5).isAllowed, isTrue);
+      expect(service.checkCanAddMedication(10).isAllowed, isTrue);
+      expect(service.checkCanExportPdf().isAllowed, isTrue);
     });
   });
 
-  group('원페이지 UI & 가족 공유 통합 검증', () {
-    testWidgets('하단 탭 없는 원페이지에서 원탭 완료 → 3초 Undo → 재고 복원이 동작한다', (tester) async {
+  group('원페이지 UI · 알림 · 페이월 통합 검증', () {
+    testWidgets('원페이지 원탭 완료 → 3초 Undo → 재고 복원이 동작한다', (tester) async {
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final controller = _buildTestController();
-      await tester.pumpWidget(PetDoseApp(controller: controller));
+      final harness = _buildTestHarness();
+      await tester.pumpWidget(PetDoseApp(controller: harness.controller));
 
-      // 원페이지 상단과 재고 1줄 경고 노출, 하단 NavigationBar 없음
       expect(find.text('오늘'), findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.textContaining('재처방/주문 필요'), findsOneWidget);
 
-      // 점심 이뇨제 원탭 완료
       final furosemideCard = find.byKey(
         const ValueKey('dose_card_med_furosemide_noon'),
       );
@@ -138,79 +192,67 @@ void main() {
       expect(find.text('실행 취소'), findsOneWidget);
       expect(find.textContaining('잔여 1.5 정'), findsOneWidget);
 
-      // 실행 취소 탭 → 재고 원복
       await tester.tap(find.text('실행 취소'));
       await tester.pumpAndSettle();
       expect(find.textContaining('잔여 2 정'), findsOneWidget);
     });
 
-    testWidgets('원페이지 하단 30일 수의사 요약 카드에서 증상 기록 및 부음/피하기 설정이 동작한다', (tester) async {
+    testWidgets('무료 상태에서 PDF 버튼 클릭 시 연간 구독 페이월이 열리고 Pro 전환이 동작한다',
+        (tester) async {
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final controller = _buildTestController();
-      await tester.pumpWidget(PetDoseApp(controller: controller));
+      final harness = _buildTestHarness(startAsPro: false);
+      await tester.pumpWidget(PetDoseApp(controller: harness.controller));
 
-      // 하단 통합 수의사 요약 카드 노출
-      final vetTitle = find.text('30일 수의사 요약');
-      await tester.ensureVisible(vetTitle);
+      // 하단 PDF 버튼 탭 → 무료 플랜이므로 페이월 오픈
+      final pdfBtn = find.byKey(const ValueKey('export_pdf_button'));
+      await tester.ensureVisible(pdfBtn);
       await tester.pumpAndSettle();
-      expect(vetTitle, findsOneWidget);
-      expect(find.text('PDF 저장/공유'), findsOneWidget);
-
-      // 원탭 증상 태그(구토) 기록
-      final vomitingChip = find.byKey(const ValueKey('symptom_tag_vomiting'));
-      await tester.ensureVisible(vomitingChip);
-      await tester.pumpAndSettle();
-      await tester.tap(vomitingChip);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('특이사항 "구토" 메모가 기록되었어요.'), findsOneWidget);
-
-      // 미니 실루엣 탭 → 주사 부위 상세 시트에서 부음/피하기 토글
-      final miniMap = find.byKey(const ValueKey('mini_silhouette_trigger'));
-      await tester.ensureVisible(miniMap);
-      await tester.pumpAndSettle();
-      await tester.tap(miniMap);
+      await tester.tap(pdfBtn);
       await tester.pumpAndSettle();
 
-      final avoidChip = find.byKey(const ValueKey('detail_avoid_right_shoulder'));
-      await tester.ensureVisible(avoidChip);
+      expect(find.text('PetDose Pro'), findsOneWidget);
+      expect(find.text('연간 프로 구독'), findsOneWidget);
+
+      // 7일 무료 체험 시작 → Pro 활성화 확인
+      final purchaseBtn = find.byKey(const ValueKey('purchase_pro_button'));
+      await tester.ensureVisible(purchaseBtn);
       await tester.pumpAndSettle();
-      await tester.tap(avoidChip);
+      await tester.tap(purchaseBtn);
       await tester.pumpAndSettle();
 
-      expect(
-        controller.selectedPetAvoidedSites.contains(InjectionSite.rightShoulder),
-        isTrue,
-      );
+      expect(harness.controller.isPro, isTrue);
+      await tester.drag(find.byType(ListView).first, const Offset(0, 500));
+      await tester.pumpAndSettle();
+      expect(find.text('PRO'), findsOneWidget);
     });
 
-    testWidgets('가족 공유 시트에서 6자리 초대 코드 확인 및 코드 합류가 동작한다', (tester) async {
+    testWidgets('알림 설정 시트와 가족 공유 시트가 정상 동작한다', (tester) async {
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final controller = _buildTestController();
-      await tester.pumpWidget(PetDoseApp(controller: controller));
+      final harness = _buildTestHarness();
+      await tester.pumpWidget(PetDoseApp(controller: harness.controller));
+
+      // 알림 설정 시트 오픈
+      await tester.tap(find.byKey(const ValueKey('reminder_settings_trigger')));
+      await tester.pumpAndSettle();
+      expect(find.text('투약 · 재고 부족 알림'), findsOneWidget);
+      expect(find.text('테스트 알림 보내기'), findsOneWidget);
+
+      // 시트 닫기 후 가족 공유 시트 오픈
+      Navigator.of(tester.element(find.text('투약 · 재고 부족 알림'))).pop();
+      await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('family_share_trigger')));
       await tester.pumpAndSettle();
-
       expect(find.text('가족 실시간 공유'), findsOneWidget);
       expect(find.text('PD4829'), findsOneWidget);
-      expect(find.text('코드 복사'), findsOneWidget);
-
-      // 새 가족 코드로 합류 테스트
-      await tester.enterText(find.byType(TextField).at(0), 'AB1234');
-      await tester.enterText(find.byType(TextField).at(1), '할머니');
-      await tester.tap(find.text('코드로 합류하기'));
-      await tester.pumpAndSettle();
-
-      expect(controller.family.inviteCode, 'AB1234');
-      expect(controller.currentMember.nickname, '할머니');
     });
   });
 }

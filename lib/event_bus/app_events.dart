@@ -138,3 +138,35 @@ class FamilyJoinedEvent extends AppEvent {
 class FamilyRemoteSyncEvent extends AppEvent {
   FamilyRemoteSyncEvent({super.occurredAt});
 }
+
+/// 구독 상태(무료 ↔ Pro) 변경 이벤트
+class SubscriptionChangedEvent extends AppEvent {
+  SubscriptionChangedEvent({
+    required this.status,
+    super.occurredAt,
+  });
+
+  final SubscriptionStatus status;
+}
+
+/// 로컬 알림 ON/OFF 또는 예약 목록 갱신 이벤트
+class RemindersUpdatedEvent extends AppEvent {
+  RemindersUpdatedEvent({
+    required this.isEnabled,
+    required this.scheduledCount,
+    super.occurredAt,
+  });
+
+  final bool isEnabled;
+  final int scheduledCount;
+}
+
+/// 수의사 제출용 1페이지 PDF 내보내기 완료 이벤트
+class PdfExportedEvent extends AppEvent {
+  PdfExportedEvent({
+    required this.petName,
+    super.occurredAt,
+  });
+
+  final String petName;
+}

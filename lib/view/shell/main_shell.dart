@@ -144,11 +144,39 @@ class _MainShellState extends State<MainShell> {
             ),
           );
 
+      case SubscriptionChangedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 3),
+              backgroundColor: event.status.isPro
+                  ? AppColors.emeraldDark
+                  : AppColors.textPrimary,
+              content: Text(
+                event.status.isPro
+                    ? 'PetDose Pro가 활성화되었어요! 이제 PDF와 무제한 기능을 쓸 수 있어요.'
+                    : '무료 플랜으로 전환되었어요.',
+              ),
+            ),
+          );
+
+      case PdfExportedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('${event.petName}의 1페이지 수의사 PDF 리포트를 내보냈어요.'),
+            ),
+          );
+
       case LowStockAlertEvent():
       case ObservationNoteRemovedEvent():
       case PetSwitchedEvent():
       case CurrentMemberSwitchedEvent():
       case FamilyRemoteSyncEvent():
+      case RemindersUpdatedEvent():
         break;
     }
   }

@@ -2,15 +2,15 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/core.dart';
 import '../../data/models/models.dart';
 import '../../event_bus/event_bus_layer.dart';
 import '../theme/app_theme.dart';
+import 'paywall_sheet.dart';
 import 'pet_silhouette_map.dart';
 
 /// [View Layer] 원페이지 하단 통합 '30일 수의사 요약' 카드 (Cal AI 스타일).
-/// 93% 원형 이행률 링 + 미니 주사 부위 실루엣 + 원탭 증상 태그 + PDF 저장/공유 버튼을 한 카드에 담는다.
-class VetSummaryCard extends StatelessWidget {
+/// 93% 원형 이행률 링 + 미니 주사 부위 실루엣 + 원탭 증상 태그 + 실제 1페이지 PDF 저장/공유 버튼을 한 카드에 담는다.
+class VetSummaryCard extends StatefulWidget {
   const VetSummaryCard({
     super.key,
     required this.controller,
@@ -19,7 +19,51 @@ class VetSummaryCard extends StatelessWidget {
   final AppStateController controller;
 
   @override
+  State<VetSummaryCard> createState() => _VetSummaryCardState();
+}
+
+class _VetSummaryCardState extends State<VetSummaryCard> {
+  bool _isExportingPdf = false;
+
+  Future<void> _handlePdfExport() async {
+    final decision = widget.controller.exportPdfDecision;
+    if (!decision.isAllowed) {
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (_) => PaywallSheet(
+          controller: widget.controller,
+          featureLabel: decision.requiredFeatureLabel,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isExportingPdf = true);
+    try {
+      await widget.controller.exportVetReportPdf();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 2),
+          content: Text('PDF 내보내기 중 문제가 발생했어요. 다시 시도해주세요.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingPdf = false);
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final summary = controller.reportSummary;
     final pet = summary.pet;
     final avoided = controller.selectedPetAvoidedSites;
@@ -36,7 +80,7 @@ class VetSummaryCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. 카드 헤더 + PDF 저장/공유 버튼
+          // 1. 카드 헤더 + PDF 저장/공유 버튼 (Pro 실제 출력 / Free 페이월)
           Row(
             children: [
               const Expanded(
@@ -51,11 +95,20 @@ class VetSummaryCard extends StatelessWidget {
                 ),
               ),
               FilledButton.icon(
-                onPressed: () => _showPdfPreviewDialog(context, summary),
-                icon: const Icon(Icons.picture_as_pdf_rounded, size: 15),
-                label: const Text(
-                  'PDF 저장/공유',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                key: const ValueKey('export_pdf_button'),
+                onPressed: _isExportingPdf ? null : _handlePdfExport,
+                icon: Icon(
+                  controller.isPro
+                      ? Icons.picture_as_pdf_rounded
+                      : Icons.lock_outline_rounded,
+                  size: 15,
+                ),
+                label: Text(
+                  _isExportingPdf ? '생성 중...' : 'PDF 저장/공유',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 style: FilledButton.styleFrom(
                   backgroundColor: AppColors.textPrimary,
@@ -201,95 +254,9 @@ class VetSummaryCard extends StatelessWidget {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) => _InjectionDetailSheet(
-        controller: controller,
+        controller: widget.controller,
         initialMedicationId: primaryInjectable?.id,
       ),
-    );
-  }
-
-  void _showPdfPreviewDialog(BuildContext context, VetReportSummary summary) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: const Row(
-            children: [
-              Icon(Icons.picture_as_pdf_rounded, color: AppColors.textPrimary),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '1페이지 수의사 PDF 리포트',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${summary.pet.name} (${summary.pet.species.labelKo} · ${summary.pet.weightKg.toStringAsFixed(1)}kg)의 최근 30일 요약입니다.',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.background,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '• 30일 투약 이행률: ${summary.overallAdherencePercent}% (${summary.totalCompletedDoses}/${summary.totalExpectedDoses}회)',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '• 주사/피하수액 기록: 총 ${summary.totalInjectionCount}회',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '• 특이사항 메모: ${summary.recentNotes.length}건',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                '실제 PDF 파일 저장/공유 시트는 Phase 3에서 `pdf` 패키지로 연결됩니다.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.textPrimary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: const Text('확인'),
-            ),
-          ],
-        );
-      },
     );
   }
 }

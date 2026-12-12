@@ -16,11 +16,23 @@ class AppStateController extends ChangeNotifier {
     required this._inventoryService,
     required this._injectionSiteService,
     required this._reportService,
+    required this._subscriptionService,
+    required this._reminderService,
+    required this._pdfReportService,
     required this._eventBus,
   }) {
     final pets = _repository.getPets();
     _selectedPetId = pets.isNotEmpty ? pets.first.id : '';
-    _eventSubscription = _eventBus.stream.listen((_) {
+    _eventSubscription = _eventBus.stream.listen((event) {
+      // Phase 3: 재고 3일 치 이하 이벤트 발생 시 자동으로 로컬 경고 푸시 예약/발송
+      if (event is LowStockAlertEvent) {
+        unawaited(
+          _reminderService.notifyLowStock(
+            pet: selectedPet,
+            alert: event.alert,
+          ),
+        );
+      }
       notifyListeners();
     });
     _remoteSubscription = _repository.onRemoteChange.listen((_) {
@@ -31,6 +43,8 @@ class AppStateController extends ChangeNotifier {
       }
       _eventBus.publish(FamilyRemoteSyncEvent());
     });
+    // 앱 시작 시 오늘의 정기 투약 로컬 알림 동기화
+    unawaited(syncDailyReminders());
   }
 
   final PetDoseRepository _repository;
@@ -38,6 +52,9 @@ class AppStateController extends ChangeNotifier {
   final InventoryService _inventoryService;
   final InjectionSiteService _injectionSiteService;
   final ReportService _reportService;
+  final SubscriptionService _subscriptionService;
+  final ReminderService _reminderService;
+  final PdfReportService _pdfReportService;
   final AppEventBus _eventBus;
   late final StreamSubscription<AppEvent> _eventSubscription;
   late final StreamSubscription<void> _remoteSubscription;
@@ -49,6 +66,23 @@ class AppStateController extends ChangeNotifier {
   // --- 읽기 전용 상태 스냅샷 (View Layer 소비용) ---
 
   bool get isRealtimeConnected => _repository.isRealtimeConnected;
+
+  // Phase 4: 구독 / 권한 상태
+  SubscriptionStatus get subscriptionStatus => _subscriptionService.status;
+  bool get isPro => _subscriptionService.isPro;
+
+  EntitlementDecision get addMedicationDecision =>
+      _subscriptionService.checkCanAddMedication(selectedPetMedications.length);
+
+  EntitlementDecision get exportPdfDecision =>
+      _subscriptionService.checkCanExportPdf();
+
+  EntitlementDecision get addPetDecision =>
+      _subscriptionService.checkCanAddPet(pets.length);
+
+  // Phase 3: 알림 상태
+  bool get notificationsEnabled => _reminderService.isEnabled;
+  int get scheduledReminderCount => _reminderService.scheduledCount;
 
   Family get family => _repository.getFamily();
   List<FamilyMember> get familyMembers => _repository.getFamilyMembers();
@@ -80,7 +114,6 @@ class AppStateController extends ChangeNotifier {
   VetReportSummary get reportSummary =>
       _reportService.build30DayReport(selectedPet.id);
 
-  /// 특정 주사/수액 약품의 최근 투약 로그 (최신순)
   List<DoseLog> getInjectionLogsForMedication(String medicationId) {
     return _repository
         .getDoseLogsForMedication(medicationId)
@@ -88,7 +121,6 @@ class AppStateController extends ChangeNotifier {
         .toList();
   }
 
-  /// 특정 주사/수액 약품의 다음 추천 부위 (피하기 부위 자동 제외)
   InjectionSite getRecommendedSiteForMedication(String medicationId) {
     final logs = _repository.getDoseLogsForMedication(medicationId);
     final latest = _injectionSiteService.findLatestInjectionLog(logs);
@@ -98,13 +130,11 @@ class AppStateController extends ChangeNotifier {
     );
   }
 
-  /// 특정 주사/수액 약품의 직전 주사 부위
   DoseLog? getLatestInjectionLogForMedication(String medicationId) {
     final logs = _repository.getDoseLogsForMedication(medicationId);
     return _injectionSiteService.findLatestInjectionLog(logs);
   }
 
-  /// 오늘 정기 투약 진행 요약 (완료 수 / 전체 정기 수)
   (int completed, int total) get todayScheduledProgress {
     final scheduled = todaySchedule
         .where((item) => item.scheduleEntry.slot.isScheduled)
@@ -121,6 +151,7 @@ class AppStateController extends ChangeNotifier {
     if (pet == null) return;
     _selectedPetId = petId;
     _eventBus.publish(PetSwitchedEvent(pet: pet));
+    unawaited(syncDailyReminders());
   }
 
   void switchCurrentMember(String memberId) {
@@ -130,7 +161,6 @@ class AppStateController extends ChangeNotifier {
     );
   }
 
-  /// 새 가족 그룹 생성 (6자리 초대 코드 발급)
   Future<Family> createNewFamily({required String nickname}) async {
     final created = await _repository.createFamily(nickname: nickname);
     final currentPets = _repository.getPets();
@@ -147,7 +177,6 @@ class AppStateController extends ChangeNotifier {
     return created;
   }
 
-  /// 6자리 초대 코드로 가족 그룹 합류
   Future<bool> joinFamilyByCode({
     required String inviteCode,
     required String nickname,
@@ -171,7 +200,6 @@ class AppStateController extends ChangeNotifier {
     return true;
   }
 
-  /// 주사 부위 '부음/피하기' 토글 (활성 시 다음 자동 추천에서 해당 부위 제외)
   void toggleAvoidedSite(InjectionSite site) {
     final pet = selectedPet;
     final nextSet = pet.avoidedSites.toSet();
@@ -195,7 +223,6 @@ class AppStateController extends ChangeNotifier {
     );
   }
 
-  /// 원탭 투약 완료 실행
   DoseCompletionResult completeDose({
     required String medicationId,
     required ScheduleSlot slot,
@@ -249,7 +276,6 @@ class AppStateController extends ChangeNotifier {
     return result;
   }
 
-  /// 주사 부위 맵에서 빠른 주사 기록 (오늘 미완료 슬롯이 있으면 해당 슬롯으로, 없으면 수시 기록)
   DoseCompletionResult recordQuickInjection({
     required String medicationId,
     required InjectionSite site,
@@ -268,7 +294,6 @@ class AppStateController extends ChangeNotifier {
     );
   }
 
-  /// 3초 스낵바 실행 취소(Undo)
   void undoDose(String logId) {
     final result = _doseService.undoDose(logId);
     if (result == null) return;
@@ -280,7 +305,6 @@ class AppStateController extends ChangeNotifier {
     );
   }
 
-  /// 새 약품 등록
   Medication registerMedication({
     required String name,
     required MedicationType type,
@@ -299,6 +323,7 @@ class AppStateController extends ChangeNotifier {
       scheduleTimes: scheduleTimes,
     );
     _eventBus.publish(MedicationAddedEvent(medication: created));
+    unawaited(syncDailyReminders());
 
     if (_inventoryService.isLowStock(created)) {
       final days = _inventoryService.calculateDaysRemaining(created) ??
@@ -316,7 +341,6 @@ class AppStateController extends ChangeNotifier {
     return created;
   }
 
-  /// 원탭 특이사항(증상) 메모 추가
   ObservationNote addObservationNote(SymptomTag tag) {
     final note = _repository.addObservationNote(
       ObservationNote(
@@ -331,11 +355,60 @@ class AppStateController extends ChangeNotifier {
     return note;
   }
 
-  /// 특이사항 메모 삭제 (Undo 지원)
   void removeObservationNote(String noteId) {
     final removed = _repository.removeObservationNote(noteId);
     if (removed == null) return;
     _eventBus.publish(ObservationNoteRemovedEvent(note: removed));
+  }
+
+  // --- Phase 3: 로컬 알림 & 실제 1페이지 PDF 내보내기 ---
+
+  Future<void> syncDailyReminders() async {
+    final count = await _reminderService.syncDailyReminders(
+      pet: selectedPet,
+      medications: selectedPetMedications,
+    );
+    _eventBus.publish(
+      RemindersUpdatedEvent(
+        isEnabled: _reminderService.isEnabled,
+        scheduledCount: count,
+      ),
+    );
+  }
+
+  Future<void> setNotificationsEnabled(bool enabled) async {
+    await _reminderService.setEnabled(enabled);
+    await syncDailyReminders();
+  }
+
+  Future<void> sendTestReminder() async {
+    await _reminderService.sendTestReminder(selectedPet);
+  }
+
+  Future<void> exportVetReportPdf() async {
+    final summary = reportSummary;
+    await _pdfReportService.exportAndShare(summary);
+    _eventBus.publish(PdfExportedEvent(petName: summary.pet.name));
+  }
+
+  // --- Phase 4: RevenueCat 구독 결제 / 복원 ---
+
+  Future<SubscriptionStatus> purchasePlan(SubscriptionPlan plan) async {
+    final status = await _subscriptionService.purchasePlan(plan);
+    _eventBus.publish(SubscriptionChangedEvent(status: status));
+    return status;
+  }
+
+  Future<SubscriptionStatus> restorePurchases() async {
+    final status = await _subscriptionService.restorePurchases();
+    _eventBus.publish(SubscriptionChangedEvent(status: status));
+    return status;
+  }
+
+  Future<SubscriptionStatus> resetToFree() async {
+    final status = await _subscriptionService.resetToFree();
+    _eventBus.publish(SubscriptionChangedEvent(status: status));
+    return status;
   }
 
   @override

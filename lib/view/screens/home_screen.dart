@@ -8,10 +8,13 @@ import '../widgets/dose_card.dart';
 import '../widgets/family_share_sheet.dart';
 import '../widgets/injection_site_picker_sheet.dart';
 import '../widgets/low_stock_banner.dart';
+import '../widgets/paywall_sheet.dart';
+import '../widgets/reminder_settings_sheet.dart';
 import '../widgets/vet_summary_card.dart';
 
 /// [View Layer] PetDose 원페이지(One-Page) 메인 화면.
-/// 하단 탭 이동 없이 상단(오늘 투약 원탭 + 재고 1줄 경고)과 하단(30일 수의사 요약 + 주사 실루엣 + 원탭 증상 태그)을 한 화면에 담는다.
+/// 상단(오늘 투약 원탭 + 재고 1줄 경고) + 하단(30일 수의사 요약 + 주사 실루엣 + 원탭 증상 태그 + 실제 PDF)
+/// + Phase 3 로컬 알림 설정 + Phase 4 Pro 페이월 게이팅을 한 화면에 깔끔하게 담는다.
 class HomeScreen extends StatelessWidget {
   const HomeScreen({
     super.key,
@@ -42,7 +45,7 @@ class HomeScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 36),
           children: [
-            // 1. 초간결 상단 헤더 (Things 3 여백 감성)
+            // 1. 초간결 상단 헤더
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -50,15 +53,52 @@ class HomeScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        '오늘',
-                        style: TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                          letterSpacing: -0.9,
-                          height: 1.1,
-                        ),
+                      Row(
+                        children: [
+                          const Text(
+                            '오늘',
+                            style: TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                              letterSpacing: -0.9,
+                              height: 1.1,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          InkWell(
+                            key: const ValueKey('pro_badge_trigger'),
+                            onTap: () => _openPaywallSheet(context),
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: controller.isPro
+                                    ? AppColors.emerald
+                                    : AppColors.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: controller.isPro
+                                      ? AppColors.emerald
+                                      : AppColors.border,
+                                ),
+                              ),
+                              child: Text(
+                                controller.isPro ? 'PRO' : '무료',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: controller.isPro
+                                      ? Colors.white
+                                      : AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 5),
                       InkWell(
@@ -104,20 +144,36 @@ class HomeScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                IconButton(
+                  key: const ValueKey('reminder_settings_trigger'),
+                  onPressed: () => _openReminderSheet(context),
+                  icon: Icon(
+                    controller.notificationsEnabled
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_off_outlined,
+                    size: 20,
+                    color: controller.notificationsEnabled
+                        ? AppColors.textPrimary
+                        : AppColors.textTertiary,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '투약 알림 설정',
+                ),
+                const SizedBox(width: 4),
                 _PetDropdownButton(
                   pets: controller.pets,
                   selectedPet: pet,
                   onSelectPet: controller.selectPet,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 InkWell(
                   key: const ValueKey('add_med_button'),
-                  onTap: onOpenAddMedication,
+                  onTap: () => _handleAddMedicationTap(context),
                   borderRadius: BorderRadius.circular(20),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                      horizontal: 11,
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
@@ -159,7 +215,7 @@ class HomeScreen extends StatelessWidget {
             if (items.isEmpty)
               _EmptyMedicationState(
                 petName: pet.name,
-                onAddTap: onOpenAddMedication,
+                onAddTap: () => _handleAddMedicationTap(context),
               )
             else
               for (final slot in ScheduleSlot.values)
@@ -189,12 +245,48 @@ class HomeScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                 ],
 
-            // 4. 하단 통합 '30일 수의사 요약' 카드 (93% 원형 링 + 미니 실루엣 + 원탭 증상 태그 + PDF)
+            // 4. 하단 통합 '30일 수의사 요약' 카드
             const SizedBox(height: 6),
             VetSummaryCard(controller: controller),
           ],
         ),
       ),
+    );
+  }
+
+  void _handleAddMedicationTap(BuildContext context) {
+    final decision = controller.addMedicationDecision;
+    if (!decision.isAllowed) {
+      _openPaywallSheet(context, featureLabel: decision.requiredFeatureLabel);
+      return;
+    }
+    onOpenAddMedication();
+  }
+
+  void _openPaywallSheet(BuildContext context, {String? featureLabel}) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => PaywallSheet(
+        controller: controller,
+        featureLabel: featureLabel,
+      ),
+    );
+  }
+
+  void _openReminderSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => ReminderSettingsSheet(controller: controller),
     );
   }
 
@@ -291,7 +383,7 @@ class _PetDropdownButton extends StatelessWidget {
           ),
       ],
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(20),
@@ -307,7 +399,7 @@ class _PetDropdownButton extends StatelessWidget {
               size: 15,
               color: AppColors.textPrimary,
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 4),
             Text(
               selectedPet.name,
               style: const TextStyle(
@@ -319,7 +411,7 @@ class _PetDropdownButton extends StatelessWidget {
             const SizedBox(width: 2),
             const Icon(
               Icons.keyboard_arrow_down_rounded,
-              size: 16,
+              size: 15,
               color: AppColors.textSecondary,
             ),
           ],
