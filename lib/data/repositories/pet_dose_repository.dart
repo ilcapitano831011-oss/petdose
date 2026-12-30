@@ -10,10 +10,27 @@ abstract class PetDoseRepository {
   /// 다른 가족 기기에서 Realtime 변경이 도착했을 때 알림 스트림
   Stream<void> get onRemoteChange;
 
+  /// 가장 최근 원격 가족 동기화 요약 메시지 (인앱 토스트 안내용)
+  String? get lastRemoteSyncSummary;
+
   Family getFamily();
   List<FamilyMember> getFamilyMembers();
   FamilyMember getCurrentMember();
   void setCurrentMember(String memberId);
+  FamilyMember updateMemberNickname(String nickname);
+
+  /// 온보딩 완료 시 내 호칭·첫 반려동물·선택적 첫 약품으로 새 작업공간 초기화
+  Future<void> initializeFreshWorkspace({
+    required String nickname,
+    required Pet firstPet,
+    Medication? firstMedication,
+  });
+
+  /// 샘플 데모 데이터(초코·나비 30일 기록)로 전환
+  void loadDemoWorkspace();
+
+  /// 소셜 로그인 계정 연동 (Supabase OAuth / 로컬 데모)
+  Future<bool> linkSocialProvider(SocialAuthProvider provider);
 
   /// 새 가족 그룹 생성 (6자리 초대 코드 발급)
   Future<Family> createFamily({required String nickname});
@@ -26,12 +43,15 @@ abstract class PetDoseRepository {
 
   List<Pet> getPets();
   Pet? getPetById(String petId);
+  Pet addPet(Pet pet);
   Pet updatePet(Pet pet);
+  Pet? deletePet(String petId);
 
   List<Medication> getMedicationsForPet(String petId);
   Medication? getMedicationById(String medicationId);
   Medication addMedication(Medication medication);
   Medication updateMedication(Medication medication);
+  Medication? deleteMedication(String medicationId);
 
   List<DoseLog> getDoseLogsForPet(String petId);
   List<DoseLog> getDoseLogsForMedication(String medicationId);
@@ -41,6 +61,10 @@ abstract class PetDoseRepository {
   List<ObservationNote> getObservationNotesForPet(String petId);
   ObservationNote addObservationNote(ObservationNote note);
   ObservationNote? removeObservationNote(String noteId);
+
+  List<VitalRecord> getVitalRecordsForPet(String petId);
+  VitalRecord addVitalRecord(VitalRecord record);
+  VitalRecord? removeVitalRecord(String recordId);
 
   void dispose();
 }

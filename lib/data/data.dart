@@ -1,7 +1,11 @@
 export 'config/app_config.dart';
 export 'models/models.dart';
+export 'repositories/home_widget_bridge.dart';
+export 'repositories/local_pet_dose_repository.dart';
 export 'repositories/mock_pet_dose_repository.dart';
 export 'repositories/notification_gateway.dart';
 export 'repositories/pet_dose_repository.dart';
+export 'repositories/preferences_repository.dart';
 export 'repositories/subscription_repository.dart';
 export 'repositories/supabase_pet_dose_repository.dart';
+export 'utils/uuid_v4.dart';

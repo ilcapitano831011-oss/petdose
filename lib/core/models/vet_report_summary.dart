@@ -33,6 +33,9 @@ class VetReportSummary {
     required this.recommendedNextSite,
     required this.symptomTagCounts,
     required this.recentNotes,
+    this.recentDoseLogs = const [],
+    this.medicationNameById = const {},
+    this.recentVitals = const [],
   });
 
   final Pet pet;
@@ -47,6 +50,9 @@ class VetReportSummary {
   final InjectionSite recommendedNextSite;
   final Map<SymptomTag, int> symptomTagCounts;
   final List<ObservationNote> recentNotes;
+  final List<DoseLog> recentDoseLogs;
+  final Map<String, String> medicationNameById;
+  final List<VitalRecord> recentVitals;
 
   int get overallAdherencePercent => (overallAdherenceRate * 100).round();
 

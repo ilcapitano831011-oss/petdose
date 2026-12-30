@@ -5,6 +5,8 @@ export 'services/dose_service.dart';
 export 'services/injection_site_service.dart';
 export 'services/inventory_service.dart';
 export 'services/pdf_report_service.dart';
+export 'services/prescription_ocr_parser.dart';
 export 'services/reminder_service.dart';
 export 'services/report_service.dart';
 export 'services/subscription_service.dart';
+export 'services/vet_share_link_service.dart';

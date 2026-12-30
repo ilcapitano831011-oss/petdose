@@ -20,7 +20,17 @@ class AppStateController extends ChangeNotifier {
     required this._reminderService,
     required this._pdfReportService,
     required this._eventBus,
-  }) {
+    AppPreferencesRepository? preferencesRepository,
+    HomeWidgetBridge? homeWidgetBridge,
+    VetShareLinkService? vetShareLinkService,
+  })  : _preferencesRepository =
+            preferencesRepository ?? InMemoryPreferencesRepository(),
+        _homeWidgetBridge = homeWidgetBridge ?? const HomeWidgetBridge(),
+        _vetShareLinkService =
+            vetShareLinkService ?? const VetShareLinkService() {
+    _preferences = _preferencesRepository.load();
+    final now = DateTime.now();
+    _selectedDate = DateTime(now.year, now.month, now.day);
     final pets = _repository.getPets();
     _selectedPetId = pets.isNotEmpty ? pets.first.id : '';
     _eventSubscription = _eventBus.stream.listen((event) {
@@ -33,6 +43,15 @@ class AppStateController extends ChangeNotifier {
           ),
         );
       }
+      if (event is DoseCompletedEvent ||
+          event is DoseUndoneEvent ||
+          event is PetSwitchedEvent ||
+          event is MedicationAddedEvent ||
+          event is MedicationUpdatedEvent ||
+          event is MedicationDeletedEvent ||
+          event is FamilyRemoteSyncEvent) {
+        unawaited(_syncHomeWidget());
+      }
       notifyListeners();
     });
     _remoteSubscription = _repository.onRemoteChange.listen((_) {
@@ -41,10 +60,13 @@ class AppStateController extends ChangeNotifier {
           !refreshedPets.any((p) => p.id == _selectedPetId)) {
         _selectedPetId = refreshedPets.first.id;
       }
-      _eventBus.publish(FamilyRemoteSyncEvent());
+      _eventBus.publish(
+        FamilyRemoteSyncEvent(summaryMessage: _repository.lastRemoteSyncSummary),
+      );
     });
-    // 앱 시작 시 오늘의 정기 투약 로컬 알림 동기화
+    // 앱 시작 시 오늘의 정기 투약 로컬 알림 & 홈 위젯 동기화
     unawaited(syncDailyReminders());
+    unawaited(_syncHomeWidget());
   }
 
   final PetDoseRepository _repository;
@@ -56,16 +78,40 @@ class AppStateController extends ChangeNotifier {
   final ReminderService _reminderService;
   final PdfReportService _pdfReportService;
   final AppEventBus _eventBus;
+  final AppPreferencesRepository _preferencesRepository;
+  final HomeWidgetBridge _homeWidgetBridge;
+  final VetShareLinkService _vetShareLinkService;
   late final StreamSubscription<AppEvent> _eventSubscription;
   late final StreamSubscription<void> _remoteSubscription;
 
   late String _selectedPetId;
+  late DateTime _selectedDate;
+  late AppPreferences _preferences;
 
   AppEventBus get eventBus => _eventBus;
 
   // --- 읽기 전용 상태 스냅샷 (View Layer 소비용) ---
 
   bool get isRealtimeConnected => _repository.isRealtimeConnected;
+
+  // 온보딩 / 환경 설정 (다크모드 · 큰 글씨 · 바이탈 표시)
+  AppPreferences get preferences => _preferences;
+  bool get needsOnboarding => !_preferences.onboardingCompleted;
+  bool get isDemoMode => _preferences.isDemoMode;
+  AppThemePreference get themePreference => _preferences.themePreference;
+  bool get largeTextMode => _preferences.largeTextMode;
+  bool get showVitalCard => _preferences.showVitalCard;
+
+  // 날짜 탐색 상태 (어제 / 오늘 / 지난 날짜 소급 확인)
+  DateTime get selectedDate => _selectedDate;
+  bool get isViewingToday {
+    final now = DateTime.now();
+    return _selectedDate.year == now.year &&
+        _selectedDate.month == now.month &&
+        _selectedDate.day == now.day;
+  }
+
+  bool get canGoToNextDay => !isViewingToday;
 
   // Phase 4: 구독 / 권한 상태
   SubscriptionStatus get subscriptionStatus => _subscriptionService.status;
@@ -80,9 +126,19 @@ class AppStateController extends ChangeNotifier {
   EntitlementDecision get addPetDecision =>
       _subscriptionService.checkCanAddPet(pets.length);
 
+  EntitlementDecision get inviteFamilyDecision =>
+      _subscriptionService.checkCanInviteUnlimitedFamily(familyMembers.length);
+
   // Phase 3: 알림 상태
   bool get notificationsEnabled => _reminderService.isEnabled;
   int get scheduledReminderCount => _reminderService.scheduledCount;
+
+  List<ScheduledReminderPreview> get reminderPreviews {
+    final map = {
+      for (final pet in pets) pet: _repository.getMedicationsForPet(pet.id),
+    };
+    return _reminderService.buildReminderPreviews(map);
+  }
 
   Family get family => _repository.getFamily();
   List<FamilyMember> get familyMembers => _repository.getFamilyMembers();
@@ -106,13 +162,29 @@ class AppStateController extends ChangeNotifier {
       .toList();
 
   List<TodayDoseItem> get todaySchedule =>
-      _doseService.getTodaySchedule(selectedPet.id);
+      _doseService.getScheduleForDate(selectedPet.id, date: _selectedDate);
+
+  List<VitalRecord> get selectedPetVitals =>
+      _repository.getVitalRecordsForPet(selectedPet.id);
+
+  VitalRecord? getLatestVital(VitalType type) {
+    for (final v in selectedPetVitals) {
+      if (v.type == type) return v;
+    }
+    return null;
+  }
 
   List<StockAlert> get lowStockAlerts =>
       _inventoryService.getLowStockAlerts(selectedPetMedications);
 
   VetReportSummary get reportSummary =>
       _reportService.build30DayReport(selectedPet.id);
+
+  String buildVetShareText() =>
+      _vetShareLinkService.buildReadableVetText(reportSummary);
+
+  String buildVetShareUrl() =>
+      _vetShareLinkService.buildReadOnlyShareUrl(reportSummary);
 
   List<DoseLog> getInjectionLogsForMedication(String medicationId) {
     return _repository
@@ -145,6 +217,182 @@ class AppStateController extends ChangeNotifier {
 
   // --- 사용자 액션 (View → Controller → Core → EventBus) ---
 
+  void goToPreviousDay() {
+    _selectedDate = _selectedDate.subtract(const Duration(days: 1));
+    _eventBus.publish(DateChangedEvent(selectedDate: _selectedDate));
+  }
+
+  void goToNextDay() {
+    if (!canGoToNextDay) return;
+    final next = _selectedDate.add(const Duration(days: 1));
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    _selectedDate = next.isAfter(today) ? today : next;
+    _eventBus.publish(DateChangedEvent(selectedDate: _selectedDate));
+  }
+
+  void goToToday() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (_selectedDate == today) return;
+    _selectedDate = today;
+    _eventBus.publish(DateChangedEvent(selectedDate: _selectedDate));
+  }
+
+  void selectDate(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final normalized = DateTime(date.year, date.month, date.day);
+    _selectedDate = normalized.isAfter(today) ? today : normalized;
+    _eventBus.publish(DateChangedEvent(selectedDate: _selectedDate));
+  }
+
+  Future<void> completeOnboarding({
+    required String nickname,
+    required String petName,
+    required PetSpecies species,
+    required double weightKg,
+    String? firstMedName,
+    MedicationType firstMedType = MedicationType.pill,
+    double firstMedDosage = 1.0,
+    String? firstMedUnit,
+    double firstMedStock = 30.0,
+    List<ScheduleEntry>? firstMedSchedule,
+  }) async {
+    Medication? firstMed;
+    if (firstMedName != null && firstMedName.trim().isNotEmpty) {
+      firstMed = Medication(
+        id: '',
+        petId: '',
+        name: firstMedName.trim(),
+        type: firstMedType,
+        dosageAmount: firstMedDosage > 0 ? firstMedDosage : 1.0,
+        dosageUnit: (firstMedUnit == null || firstMedUnit.trim().isEmpty)
+            ? firstMedType.defaultUnit
+            : firstMedUnit.trim(),
+        stockRemaining: firstMedStock >= 0 ? firstMedStock : 30.0,
+        scheduleTimes: firstMedSchedule ??
+            const [
+              ScheduleEntry(slot: ScheduleSlot.morning, timeLabel: '08:00'),
+              ScheduleEntry(slot: ScheduleSlot.evening, timeLabel: '20:00'),
+            ],
+      );
+    }
+
+    await _repository.initializeFreshWorkspace(
+      nickname: nickname,
+      firstPet: Pet(
+        id: '',
+        familyId: '',
+        name: petName.trim().isEmpty ? '우리 아이' : petName.trim(),
+        species: species,
+        weightKg: weightKg > 0 ? weightKg : 5.0,
+      ),
+      firstMedication: firstMed,
+    );
+
+    final currentPets = _repository.getPets();
+    if (currentPets.isNotEmpty) {
+      _selectedPetId = currentPets.first.id;
+    }
+    goToToday();
+
+    _preferences = _preferences.copyWith(
+      onboardingCompleted: true,
+      isDemoMode: false,
+    );
+    await _preferencesRepository.save(_preferences);
+    _eventBus.publish(PreferencesUpdatedEvent(preferences: _preferences));
+    unawaited(syncDailyReminders());
+    unawaited(_syncHomeWidget());
+  }
+
+  Future<void> startDemoMode() async {
+    _repository.loadDemoWorkspace();
+    final currentPets = _repository.getPets();
+    if (currentPets.isNotEmpty) {
+      _selectedPetId = currentPets.first.id;
+    }
+    goToToday();
+    _preferences = _preferences.copyWith(
+      onboardingCompleted: true,
+      isDemoMode: true,
+    );
+    await _preferencesRepository.save(_preferences);
+    _eventBus.publish(PreferencesUpdatedEvent(preferences: _preferences));
+    unawaited(syncDailyReminders());
+    unawaited(_syncHomeWidget());
+  }
+
+  Future<void> reopenOnboarding() async {
+    _preferences = _preferences.copyWith(onboardingCompleted: false);
+    await _preferencesRepository.save(_preferences);
+    _eventBus.publish(PreferencesUpdatedEvent(preferences: _preferences));
+  }
+
+  Future<void> setThemePreference(AppThemePreference preference) async {
+    _preferences = _preferences.copyWith(themePreference: preference);
+    await _preferencesRepository.save(_preferences);
+    _eventBus.publish(PreferencesUpdatedEvent(preferences: _preferences));
+  }
+
+  Future<void> setLargeTextMode(bool enabled) async {
+    _preferences = _preferences.copyWith(largeTextMode: enabled);
+    await _preferencesRepository.save(_preferences);
+    _eventBus.publish(PreferencesUpdatedEvent(preferences: _preferences));
+  }
+
+  Future<void> setShowVitalCard(bool show) async {
+    _preferences = _preferences.copyWith(showVitalCard: show);
+    await _preferencesRepository.save(_preferences);
+    _eventBus.publish(PreferencesUpdatedEvent(preferences: _preferences));
+  }
+
+  Future<bool> linkSocialAccount(SocialAuthProvider provider) async {
+    final ok = await _repository.linkSocialProvider(provider);
+    if (!ok) return false;
+    _preferences = _preferences.copyWith(
+      linkedProvider: provider,
+      linkedEmail: '${currentMember.nickname}@${provider.value}.linked',
+    );
+    await _preferencesRepository.save(_preferences);
+    _eventBus.publish(SocialAccountLinkedEvent(provider: provider));
+    _eventBus.publish(PreferencesUpdatedEvent(preferences: _preferences));
+    return true;
+  }
+
+  VitalRecord addVitalRecord({
+    required VitalType type,
+    required double value,
+    String? contextTag,
+    String? memo,
+    DateTime? recordedAt,
+  }) {
+    final trimmedMemo = memo?.trim();
+    final created = _repository.addVitalRecord(
+      VitalRecord(
+        id: '',
+        petId: selectedPet.id,
+        type: type,
+        value: value,
+        loggedByNickname: currentMember.nickname,
+        recordedAt: recordedAt ?? DateTime.now(),
+        contextTag: contextTag,
+        memo: (trimmedMemo != null && trimmedMemo.isNotEmpty)
+            ? trimmedMemo
+            : null,
+      ),
+    );
+    _eventBus.publish(VitalRecordAddedEvent(record: created));
+    return created;
+  }
+
+  void removeVitalRecord(String recordId) {
+    final removed = _repository.removeVitalRecord(recordId);
+    if (removed == null) return;
+    _eventBus.publish(VitalRecordRemovedEvent(record: removed));
+  }
+
   void selectPet(String petId) {
     if (_selectedPetId == petId) return;
     final pet = _repository.getPetById(petId);
@@ -159,6 +407,69 @@ class AppStateController extends ChangeNotifier {
     _eventBus.publish(
       CurrentMemberSwitchedEvent(member: _repository.getCurrentMember()),
     );
+  }
+
+  FamilyMember updateMyNickname(String nickname) {
+    final updated = _repository.updateMemberNickname(nickname);
+    _eventBus.publish(MemberNicknameUpdatedEvent(member: updated));
+    return updated;
+  }
+
+  Pet registerPet({
+    required String name,
+    required PetSpecies species,
+    required double weightKg,
+  }) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('반려동물 이름을 입력해주세요.');
+    }
+    final created = _repository.addPet(
+      Pet(
+        id: '',
+        familyId: family.id,
+        name: trimmed,
+        species: species,
+        weightKg: weightKg > 0 ? weightKg : 5.0,
+      ),
+    );
+    _selectedPetId = created.id;
+    _eventBus.publish(PetAddedEvent(pet: created));
+    unawaited(syncDailyReminders());
+    return created;
+  }
+
+  Pet updateSelectedPetProfile({
+    required String name,
+    required PetSpecies species,
+    required double weightKg,
+  }) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('반려동물 이름을 입력해주세요.');
+    }
+    final updated = _repository.updatePet(
+      selectedPet.copyWith(
+        name: trimmed,
+        species: species,
+        weightKg: weightKg > 0 ? weightKg : selectedPet.weightKg,
+      ),
+    );
+    _eventBus.publish(PetUpdatedEvent(pet: updated));
+    unawaited(syncDailyReminders());
+    return updated;
+  }
+
+  bool deletePet(String petId) {
+    final removed = _repository.deletePet(petId);
+    if (removed == null) return false;
+    final remaining = _repository.getPets();
+    if (remaining.isNotEmpty && _selectedPetId == petId) {
+      _selectedPetId = remaining.first.id;
+    }
+    _eventBus.publish(PetDeletedEvent(pet: removed));
+    unawaited(syncDailyReminders());
+    return true;
   }
 
   Future<Family> createNewFamily({required String nickname}) async {
@@ -228,13 +539,20 @@ class AppStateController extends ChangeNotifier {
     required ScheduleSlot slot,
     InjectionSite? injectionSite,
     List<SymptomTag> symptomTags = const [],
+    double? actualDosage,
+    DateTime? administeredAt,
+    String? memo,
   }) {
+    final resolvedTimestamp = administeredAt ?? _defaultTimestampForSelectedDate(slot);
     final result = _doseService.completeDose(
       medicationId: medicationId,
       slot: slot,
       loggedByNickname: currentMember.nickname,
       injectionSite: injectionSite,
       symptomTags: symptomTags,
+      administeredAt: resolvedTimestamp,
+      actualDosage: actualDosage,
+      memo: memo,
     );
 
     if (result.isDuplicateBlocked) {
@@ -312,6 +630,10 @@ class AppStateController extends ChangeNotifier {
     required String dosageUnit,
     required double stockRemaining,
     required List<ScheduleEntry> scheduleTimes,
+    RecurrenceType recurrenceType = RecurrenceType.daily,
+    int intervalDays = 1,
+    List<int> weekdays = const [1, 2, 3, 4, 5, 6, 7],
+    DateTime? startDate,
   }) {
     final created = _doseService.registerMedication(
       petId: selectedPet.id,
@@ -321,6 +643,10 @@ class AppStateController extends ChangeNotifier {
       dosageUnit: dosageUnit,
       stockRemaining: stockRemaining,
       scheduleTimes: scheduleTimes,
+      recurrenceType: recurrenceType,
+      intervalDays: intervalDays,
+      weekdays: weekdays,
+      startDate: startDate,
     );
     _eventBus.publish(MedicationAddedEvent(medication: created));
     unawaited(syncDailyReminders());
@@ -341,7 +667,65 @@ class AppStateController extends ChangeNotifier {
     return created;
   }
 
-  ObservationNote addObservationNote(SymptomTag tag) {
+  Medication updateMedication({
+    required String medicationId,
+    required String name,
+    required MedicationType type,
+    required double dosageAmount,
+    required String dosageUnit,
+    required double stockRemaining,
+    required List<ScheduleEntry> scheduleTimes,
+    RecurrenceType? recurrenceType,
+    int? intervalDays,
+    List<int>? weekdays,
+    DateTime? startDate,
+  }) {
+    final updated = _doseService.updateMedication(
+      medicationId: medicationId,
+      name: name,
+      type: type,
+      dosageAmount: dosageAmount,
+      dosageUnit: dosageUnit,
+      stockRemaining: stockRemaining,
+      scheduleTimes: scheduleTimes,
+      recurrenceType: recurrenceType,
+      intervalDays: intervalDays,
+      weekdays: weekdays,
+      startDate: startDate,
+    );
+    _eventBus.publish(MedicationUpdatedEvent(medication: updated));
+    unawaited(syncDailyReminders());
+    return updated;
+  }
+
+  bool deleteMedication(String medicationId) {
+    final removed = _doseService.deleteMedication(medicationId);
+    if (removed == null) return false;
+    _eventBus.publish(MedicationDeletedEvent(medication: removed));
+    unawaited(syncDailyReminders());
+    return true;
+  }
+
+  Medication? refillMedicationStock({
+    required String medicationId,
+    required double addedAmount,
+  }) {
+    final updated = _doseService.refillMedicationStock(
+      medicationId: medicationId,
+      addedAmount: addedAmount,
+    );
+    if (updated == null) return null;
+    _eventBus.publish(
+      MedicationRefilledEvent(
+        medication: updated,
+        addedAmount: addedAmount,
+      ),
+    );
+    return updated;
+  }
+
+  ObservationNote addObservationNote(SymptomTag tag, {String? memo}) {
+    final trimmedMemo = memo?.trim();
     final note = _repository.addObservationNote(
       ObservationNote(
         id: '',
@@ -349,6 +733,9 @@ class AppStateController extends ChangeNotifier {
         tag: tag,
         loggedByNickname: currentMember.nickname,
         recordedAt: DateTime.now(),
+        memo: (trimmedMemo != null && trimmedMemo.isNotEmpty)
+            ? trimmedMemo
+            : null,
       ),
     );
     _eventBus.publish(ObservationNoteAddedEvent(note: note));
@@ -364,10 +751,10 @@ class AppStateController extends ChangeNotifier {
   // --- Phase 3: 로컬 알림 & 실제 1페이지 PDF 내보내기 ---
 
   Future<void> syncDailyReminders() async {
-    final count = await _reminderService.syncDailyReminders(
-      pet: selectedPet,
-      medications: selectedPetMedications,
-    );
+    final petMedications = {
+      for (final pet in pets) pet: _repository.getMedicationsForPet(pet.id),
+    };
+    final count = await _reminderService.syncAllPetReminders(petMedications);
     _eventBus.publish(
       RemindersUpdatedEvent(
         isEnabled: _reminderService.isEnabled,
@@ -409,6 +796,41 @@ class AppStateController extends ChangeNotifier {
     final status = await _subscriptionService.resetToFree();
     _eventBus.publish(SubscriptionChangedEvent(status: status));
     return status;
+  }
+
+  DateTime _defaultTimestampForSelectedDate(ScheduleSlot slot) {
+    final now = DateTime.now();
+    if (isViewingToday) return now;
+    final (hour, minute) = ReminderService.parseTimeLabel(
+      slot.defaultTimeLabel,
+      slot,
+    );
+    return DateTime(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+      hour,
+      minute,
+    );
+  }
+
+  Future<void> _syncHomeWidget() async {
+    if (pets.isEmpty) return;
+    final pet = selectedPet;
+    final schedule = _doseService.getTodaySchedule(pet.id);
+    final scheduled =
+        schedule.where((i) => i.scheduleEntry.slot.isScheduled).toList();
+    final completed = scheduled.where((i) => i.isCompleted).length;
+    final pending = scheduled.where((i) => !i.isCompleted).toList();
+    final nextText = pending.isEmpty
+        ? '오늘 예정된 투약을 모두 완료했어요!'
+        : '${pending.first.scheduleEntry.timeLabel} · ${pending.first.medication.name}';
+    await _homeWidgetBridge.syncTodaySummary(
+      petName: pet.name,
+      completedCount: completed,
+      totalCount: scheduled.length,
+      nextDoseSummary: nextText,
+    );
   }
 
   @override

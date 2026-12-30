@@ -1,4 +1,4 @@
-name: Build & Deploy PetDose (PC Web + Mobile PWA + Android APK)
+name: Build & Deploy PetDose (Web PWA + Android APK + iOS Sideloadly IPA)
 
 on:
   push:
@@ -83,3 +83,37 @@ jobs:
         with:
           name: petdose-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+  build-ios-sideloadly-ipa:
+    needs: test-and-build-web
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS Release (No Codesign for Sideloadly)
+        run: >
+          flutter build ios --release --no-codesign
+          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+
+      - name: Package unsigned IPA for Sideloadly
+        run: |
+          rm -rf Payload PetDose-ios-sideloadly.ipa
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r -y PetDose-ios-sideloadly.ipa Payload
+          ls -lh PetDose-ios-sideloadly.ipa
+
+      - name: Upload iOS Sideloadly IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: petdose-ios-sideloadly-ipa
+          path: PetDose-ios-sideloadly.ipa

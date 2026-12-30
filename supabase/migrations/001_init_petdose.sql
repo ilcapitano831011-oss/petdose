@@ -96,6 +96,11 @@ create policy "family members can view members"
   on public.family_members for select
   using (public.is_family_member(family_id));
 
+create policy "family members can update own nickname"
+  on public.family_members for update
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
 create policy "family members can manage pets"
   on public.pets for all
   using (public.is_family_member(family_id))

@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -8,9 +7,13 @@ import '../../data/models/models.dart';
 import '../models/vet_report_summary.dart';
 
 /// [Core Layer] 수의사 제출용 1페이지 요약 PDF 생성 및 저장/공유 서비스.
-/// 한글 폰트(Noto Sans KR)를 자동 로드하며 오프라인/테스트 환경에서는 기본 폰트로 안전 폴백한다.
+/// 로컬 번들 한글 폰트(NanumGothic TTF)를 최우선 로드해 오프라인·병원 지하에서도
+/// 한글 깨짐 없이 100% 안정적으로 1페이지 A4 리포트를 생성한다.
 class PdfReportService {
   const PdfReportService();
+
+  static const String _regularFontAsset = 'assets/fonts/NanumGothic-Regular.ttf';
+  static const String _boldFontAsset = 'assets/fonts/NanumGothic-Bold.ttf';
 
   /// 수의사 제출용 1페이지 A4 PDF 바이트 생성
   Future<Uint8List> buildOnePageVetPdf(
@@ -20,12 +23,25 @@ class PdfReportService {
     pw.Font regularFont = pw.Font.helvetica();
     pw.Font boldFont = pw.Font.helveticaBold();
 
-    if (loadGoogleFonts) {
+    // 1순위: 앱에 번들링된 로컬 NanumGothic TTF 로드 (오프라인 100% 보장)
+    bool loadedBundledFont = false;
+    try {
+      final regularData = await rootBundle.load(_regularFontAsset);
+      final boldData = await rootBundle.load(_boldFontAsset);
+      regularFont = pw.Font.ttf(regularData);
+      boldFont = pw.Font.ttf(boldData);
+      loadedBundledFont = true;
+    } catch (_) {
+      loadedBundledFont = false;
+    }
+
+    // 2순위: 번들 로드 불가 시에만 네트워크 Google Fonts 시도
+    if (!loadedBundledFont && loadGoogleFonts) {
       try {
         regularFont = await PdfGoogleFonts.notoSansKRRegular();
         boldFont = await PdfGoogleFonts.notoSansKRBold();
       } catch (_) {
-        // 오프라인/테스트 환경 폴백
+        // 헤드리스/오프라인 폴백
       }
     }
 
@@ -160,7 +176,9 @@ class PdfReportService {
                 data: [
                   for (final stat in summary.medicationStats)
                     [
-                      stat.medication.name,
+                      stat.medication.recurrenceBadgeKo.isEmpty
+                          ? stat.medication.name
+                          : '${stat.medication.name} (${stat.medication.recurrenceBadgeKo})',
                       stat.medication.type.labelKo,
                       stat.medication.formattedDosage,
                       stat.medication.formattedStock,
@@ -226,7 +244,7 @@ class PdfReportService {
               ),
               pw.SizedBox(height: 16),
 
-              // 5. 최근 특이사항(증상) 메모
+              // 5. 최근 특이사항(증상) 및 핵심 바이탈 기록
               pw.Text(
                 '3. 최근 30일 특이사항(증상) 관찰 기록',
                 style: boldStyle.copyWith(fontSize: 12),
@@ -241,16 +259,57 @@ class PdfReportService {
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
-                    for (final note in summary.recentNotes.take(8))
+                    for (final note in summary.recentNotes.take(6))
                       pw.Padding(
-                        padding: const pw.EdgeInsets.only(bottom: 4),
+                        padding: const pw.EdgeInsets.only(bottom: 3),
                         child: pw.Text(
-                          '• [${note.tag.labelKo}] ${_fmtDate(note.recordedAt)} ${_fmtTime(note.recordedAt)} (기록자: ${note.loggedByNickname})',
+                          '• [${note.tag.labelKo}] ${_fmtDate(note.recordedAt)} ${_fmtTime(note.recordedAt)} (${note.loggedByNickname})${note.memo != null && note.memo!.isNotEmpty ? ' — ${note.memo}' : ''}',
                           style: baseStyle,
                         ),
                       ),
                   ],
                 ),
+              if (summary.recentVitals.isNotEmpty) ...[
+                pw.SizedBox(height: 12),
+                pw.Text(
+                  '4. 최근 핵심 바이탈 (혈당 · 안정 시 호흡수 · 체중)',
+                  style: boldStyle.copyWith(fontSize: 12),
+                ),
+                pw.SizedBox(height: 5),
+                pw.Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final vital in summary.recentVitals.take(6))
+                      pw.Container(
+                        padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: pw.BoxDecoration(
+                          color: vital.isWarningRange
+                              ? PdfColor.fromHex('#FEF2F2')
+                              : PdfColor.fromHex('#F8F9FA'),
+                          borderRadius: pw.BorderRadius.circular(6),
+                          border: pw.Border.all(
+                            color: vital.isWarningRange
+                                ? PdfColor.fromHex('#FECACA')
+                                : PdfColor.fromHex('#E5E7EB'),
+                          ),
+                        ),
+                        child: pw.Text(
+                          '${vital.type.labelKo} ${vital.formattedValue}${vital.contextTag != null ? ' (${vital.contextTag})' : ''} · ${_fmtDate(vital.recordedAt)}',
+                          style: baseStyle.copyWith(
+                            fontSize: 8.5,
+                            color: vital.isWarningRange
+                                ? PdfColor.fromHex('#DC2626')
+                                : PdfColor.fromHex('#111827'),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
 
               pw.Spacer(),
               pw.Divider(color: PdfColor.fromHex('#E5E7EB')),

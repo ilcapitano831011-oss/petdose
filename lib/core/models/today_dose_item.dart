@@ -10,6 +10,7 @@ class TodayDoseItem {
     this.completedLog,
     this.recommendedSite,
     this.lastInjectionSite,
+    this.isOverdue = false,
   });
 
   final Medication medication;
@@ -19,6 +20,9 @@ class TodayDoseItem {
   final InjectionSite? lastInjectionSite;
   final double? daysRemaining; // 수시(PRN) 약품은 null 가능
   final bool isLowStock;
+
+  /// 예정 시각이 지났는데 아직 미완료인 경우 true (앰버 지연 강조용)
+  final bool isOverdue;
 
   bool get isCompleted => completedLog != null;
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/models.dart';
+import '../utils/uuid_v4.dart';
 import 'pet_dose_repository.dart';
 
 /// [Data Layer] Supabase Auth(익명 로그인) + PostgreSQL CRUD + Realtime 가족 동기화 저장소.
@@ -17,6 +18,7 @@ class SupabasePetDoseRepository implements PetDoseRepository {
 
   RealtimeChannel? _channel;
   bool _realtimeConnected = false;
+  String? _lastRemoteSyncSummary;
 
   late Family _family;
   List<FamilyMember> _members = [];
@@ -25,12 +27,16 @@ class SupabasePetDoseRepository implements PetDoseRepository {
   List<Medication> _medications = [];
   List<DoseLog> _doseLogs = [];
   List<ObservationNote> _observationNotes = [];
+  List<VitalRecord> _vitalRecords = [];
 
   @override
   bool get isRealtimeConnected => _realtimeConnected;
 
   @override
   Stream<void> get onRemoteChange => _remoteChangeController.stream;
+
+  @override
+  String? get lastRemoteSyncSummary => _lastRemoteSyncSummary;
 
   /// 익명 로그인 → 기존 가족 복원(없으면 새 가족 + 기본 반려동물 생성) → Realtime 구독 시작
   Future<void> initialize({String defaultNickname = '보호자'}) async {
@@ -121,15 +127,31 @@ class SupabasePetDoseRepository implements PetDoseRepository {
         .select()
         .inFilter('pet_id', petIds)
         .order('recorded_at', ascending: false);
-    _observationNotes = noteRows.map(_observationNoteFromJson).toList();
+    _observationNotes = noteRows.map(ObservationNote.fromJson).toList();
+
+    try {
+      final vitalRows = await _client
+          .from('vital_records')
+          .select()
+          .inFilter('pet_id', petIds)
+          .order('recorded_at', ascending: false);
+      _vitalRecords = vitalRows.map(VitalRecord.fromJson).toList();
+    } catch (_) {
+      _vitalRecords = [];
+    }
   }
 
   void _subscribeRealtime() {
     _channel?.unsubscribe();
     final channel = _client.channel('petdose_family_${_family.id}');
 
-    void onChange(PostgresChangePayload _) async {
+    void onChange(PostgresChangePayload payload) async {
+      final previousLogIds = _doseLogs.map((l) => l.id).toSet();
       await _loadFamilyData();
+      _lastRemoteSyncSummary = _buildRemoteSyncSummary(
+        payload: payload,
+        previousLogIds: previousLogIds,
+      );
       if (!_remoteChangeController.isClosed) {
         _remoteChangeController.add(null);
       }
@@ -166,6 +188,12 @@ class SupabasePetDoseRepository implements PetDoseRepository {
         table: 'observation_notes',
         callback: onChange,
       )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'vital_records',
+        callback: onChange,
+      )
       ..subscribe((status, _) {
         _realtimeConnected = status == RealtimeSubscribeStatus.subscribed;
         if (!_remoteChangeController.isClosed) {
@@ -174,6 +202,25 @@ class SupabasePetDoseRepository implements PetDoseRepository {
       });
 
     _channel = channel;
+  }
+
+  String? _buildRemoteSyncSummary({
+    required PostgresChangePayload payload,
+    required Set<String> previousLogIds,
+  }) {
+    if (payload.table == 'dose_logs' &&
+        payload.eventType == PostgresChangeEvent.insert) {
+      final newLogs = _doseLogs.where((l) => !previousLogIds.contains(l.id));
+      if (newLogs.isNotEmpty) {
+        final log = newLogs.first;
+        if (log.loggedByNickname != _currentMember.nickname) {
+          final med = getMedicationById(log.medicationId);
+          final medName = med?.name ?? '투약';
+          return '방금 ${log.loggedByNickname}님이 $medName을(를) 완료했어요.';
+        }
+      }
+    }
+    return null;
   }
 
   @override
@@ -190,6 +237,70 @@ class SupabasePetDoseRepository implements PetDoseRepository {
     final found = _members.where((m) => m.id == memberId);
     if (found.isNotEmpty) {
       _currentMember = found.first;
+    }
+  }
+
+  @override
+  FamilyMember updateMemberNickname(String nickname) {
+    final trimmed = nickname.trim();
+    if (trimmed.isEmpty || trimmed == _currentMember.nickname) {
+      return _currentMember;
+    }
+    final updated = _currentMember.copyWith(nickname: trimmed);
+    _currentMember = updated;
+    _members = _members.map((m) => m.id == updated.id ? updated : m).toList();
+    unawaited(
+      _client
+          .from('family_members')
+          .update({'nickname': trimmed})
+          .eq('id', updated.id),
+    );
+    return updated;
+  }
+
+  @override
+  Future<void> initializeFreshWorkspace({
+    required String nickname,
+    required Pet firstPet,
+    Medication? firstMedication,
+  }) async {
+    updateMemberNickname(nickname);
+    if (_pets.isNotEmpty) {
+      final updatedPet = updatePet(
+        _pets.first.copyWith(
+          name: firstPet.name,
+          species: firstPet.species,
+          weightKg: firstPet.weightKg,
+        ),
+      );
+      if (firstMedication != null) {
+        addMedication(firstMedication.copyWith(petId: updatedPet.id));
+      }
+    } else {
+      final createdPet = addPet(firstPet);
+      if (firstMedication != null) {
+        addMedication(firstMedication.copyWith(petId: createdPet.id));
+      }
+    }
+  }
+
+  @override
+  void loadDemoWorkspace() {
+    // Supabase 실시간 모드에서는 원격 DB 데이터를 유지한다.
+  }
+
+  @override
+  Future<bool> linkSocialProvider(SocialAuthProvider provider) async {
+    try {
+      final oauthProvider = switch (provider) {
+        SocialAuthProvider.apple => OAuthProvider.apple,
+        SocialAuthProvider.google => OAuthProvider.google,
+        SocialAuthProvider.kakao => OAuthProvider.kakao,
+      };
+      await _client.auth.linkIdentity(oauthProvider);
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -236,6 +347,27 @@ class SupabasePetDoseRepository implements PetDoseRepository {
   }
 
   @override
+  Pet addPet(Pet pet) {
+    final id = pet.id.isEmpty ? UuidV4.generate() : pet.id;
+    final created = pet.copyWith(
+      id: id,
+      familyId: pet.familyId.isEmpty ? _family.id : pet.familyId,
+    );
+    _pets = [..._pets, created];
+    unawaited(
+      _client.from('pets').insert({
+        'id': created.id,
+        'family_id': created.familyId,
+        'name': created.name,
+        'species': created.species.value,
+        'weight_kg': created.weightKg,
+        'avoided_sites': created.avoidedSites.map((e) => e.value).toList(),
+      }),
+    );
+    return created;
+  }
+
+  @override
   Pet updatePet(Pet pet) {
     _pets = _pets.map((p) => p.id == pet.id ? pet : p).toList();
     unawaited(
@@ -253,6 +385,27 @@ class SupabasePetDoseRepository implements PetDoseRepository {
   }
 
   @override
+  Pet? deletePet(String petId) {
+    if (_pets.length <= 1) return null;
+    final idx = _pets.indexWhere((p) => p.id == petId);
+    if (idx == -1) return null;
+    final removed = _pets[idx];
+    final removedMedIds = _medications
+        .where((m) => m.petId == petId)
+        .map((m) => m.id)
+        .toSet();
+    _pets = List.of(_pets)..removeAt(idx);
+    _medications = _medications.where((m) => m.petId != petId).toList();
+    _doseLogs =
+        _doseLogs.where((l) => !removedMedIds.contains(l.medicationId)).toList();
+    _observationNotes =
+        _observationNotes.where((n) => n.petId != petId).toList();
+    _vitalRecords = _vitalRecords.where((v) => v.petId != petId).toList();
+    unawaited(_client.from('pets').delete().eq('id', petId));
+    return removed;
+  }
+
+  @override
   List<Medication> getMedicationsForPet(String petId) => List.unmodifiable(
         _medications.where((m) => m.petId == petId).toList(),
       );
@@ -267,39 +420,30 @@ class SupabasePetDoseRepository implements PetDoseRepository {
 
   @override
   Medication addMedication(Medication medication) {
-    final tempId = medication.id.isEmpty
-        ? 'tmp_med_${DateTime.now().microsecondsSinceEpoch}'
-        : medication.id;
-    final optimistic = medication.copyWith(id: tempId);
-    _medications = [..._medications, optimistic];
+    final id = medication.id.isEmpty ? UuidV4.generate() : medication.id;
+    final created = medication.copyWith(id: id);
+    _medications = [..._medications, created];
 
     unawaited(
-      _client
-          .from('medications')
-          .insert({
-            'pet_id': medication.petId,
-            'name': medication.name,
-            'type': medication.type.value,
-            'dosage_amount': medication.dosageAmount,
-            'dosage_unit': medication.dosageUnit,
-            'stock_remaining': medication.stockRemaining,
-            'schedule_times':
-                medication.scheduleTimes.map((e) => e.toJson()).toList(),
-          })
-          .select()
-          .single()
-          .then((row) {
-            final saved = Medication.fromJson(row);
-            _medications = _medications
-                .map((m) => m.id == tempId ? saved : m)
-                .toList();
-            if (!_remoteChangeController.isClosed) {
-              _remoteChangeController.add(null);
-            }
-          }),
+      _client.from('medications').insert({
+        'id': created.id,
+        'pet_id': created.petId,
+        'name': created.name,
+        'type': created.type.value,
+        'dosage_amount': created.dosageAmount,
+        'dosage_unit': created.dosageUnit,
+        'stock_remaining': created.stockRemaining,
+        'schedule_times':
+            created.scheduleTimes.map((e) => e.toJson()).toList(),
+        'recurrence_type': created.recurrenceType.value,
+        'interval_days': created.intervalDays,
+        'weekdays': created.weekdays,
+        if (created.startDate != null)
+          'start_date': created.startDate!.toIso8601String(),
+      }),
     );
 
-    return optimistic;
+    return created;
   }
 
   @override
@@ -307,15 +451,36 @@ class SupabasePetDoseRepository implements PetDoseRepository {
     _medications = _medications
         .map((m) => m.id == medication.id ? medication : m)
         .toList();
-    if (!medication.id.startsWith('tmp_')) {
-      unawaited(
-        _client
-            .from('medications')
-            .update({'stock_remaining': medication.stockRemaining})
-            .eq('id', medication.id),
-      );
-    }
+    unawaited(
+      _client
+          .from('medications')
+          .update({
+            'name': medication.name,
+            'type': medication.type.value,
+            'dosage_amount': medication.dosageAmount,
+            'dosage_unit': medication.dosageUnit,
+            'stock_remaining': medication.stockRemaining,
+            'schedule_times':
+                medication.scheduleTimes.map((e) => e.toJson()).toList(),
+            'recurrence_type': medication.recurrenceType.value,
+            'interval_days': medication.intervalDays,
+            'weekdays': medication.weekdays,
+            'start_date': medication.startDate?.toIso8601String(),
+          })
+          .eq('id', medication.id),
+    );
     return medication;
+  }
+
+  @override
+  Medication? deleteMedication(String medicationId) {
+    final idx = _medications.indexWhere((m) => m.id == medicationId);
+    if (idx == -1) return null;
+    final removed = _medications[idx];
+    _medications = List.of(_medications)..removeAt(idx);
+    _doseLogs = _doseLogs.where((l) => l.medicationId != medicationId).toList();
+    unawaited(_client.from('medications').delete().eq('id', medicationId));
+    return removed;
   }
 
   @override
@@ -342,35 +507,41 @@ class SupabasePetDoseRepository implements PetDoseRepository {
 
   @override
   DoseLog addDoseLog(DoseLog log) {
-    final tempId = log.id.isEmpty
-        ? 'tmp_log_${DateTime.now().microsecondsSinceEpoch}'
-        : log.id;
-    final optimistic = log.copyWith(id: tempId);
-    _doseLogs = [optimistic, ..._doseLogs];
+    final id = log.id.isEmpty ? UuidV4.generate() : log.id;
+    final created = log.copyWith(id: id);
+    _doseLogs = [created, ..._doseLogs];
 
-    if (!log.medicationId.startsWith('tmp_')) {
-      unawaited(
-        _client
-            .from('dose_logs')
-            .insert({
-              'medication_id': log.medicationId,
-              'logged_by_nickname': log.loggedByNickname,
-              'administered_at': log.administeredAt.toIso8601String(),
-              'schedule_slot': log.scheduleSlot?.value,
-              'injection_site': log.injectionSite?.value,
-              'symptom_tags': log.symptomTags.map((e) => e.value).toList(),
-            })
-            .select()
-            .single()
-            .then((row) {
-              final saved = DoseLog.fromJson(row);
-              _doseLogs =
-                  _doseLogs.map((l) => l.id == tempId ? saved : l).toList();
-            }),
-      );
-    }
+    unawaited(
+      _client.from('dose_logs').insert({
+        'id': created.id,
+        'medication_id': created.medicationId,
+        'logged_by_nickname': created.loggedByNickname,
+        'administered_at': created.administeredAt.toIso8601String(),
+        'schedule_slot': created.scheduleSlot?.value,
+        'injection_site': created.injectionSite?.value,
+        'symptom_tags': created.symptomTags.map((e) => e.value).toList(),
+        if (created.actualDosage != null) 'actual_dosage': created.actualDosage,
+        if (created.memo != null) 'memo': created.memo,
+      }),
+    );
 
-    return optimistic;
+    // Phase 2+: 가족 원격 푸시 Edge Function 비동기 호출 (미배포 시 안전 무시)
+    unawaited(
+      _client.functions
+          .invoke(
+            'notify-family-dose',
+            body: {
+              'family_id': _family.id,
+              'dose_log_id': created.id,
+              'medication_id': created.medicationId,
+              'logged_by_nickname': created.loggedByNickname,
+              'injection_site': created.injectionSite?.labelKo,
+            },
+          )
+          .catchError((_) => FunctionResponse(status: 200)),
+    );
+
+    return created;
   }
 
   @override
@@ -379,9 +550,7 @@ class SupabasePetDoseRepository implements PetDoseRepository {
     if (idx == -1) return null;
     final removed = _doseLogs[idx];
     _doseLogs = List.of(_doseLogs)..removeAt(idx);
-    if (!logId.startsWith('tmp_')) {
-      unawaited(_client.from('dose_logs').delete().eq('id', logId));
-    }
+    unawaited(_client.from('dose_logs').delete().eq('id', logId));
     return removed;
   }
 
@@ -394,38 +563,29 @@ class SupabasePetDoseRepository implements PetDoseRepository {
 
   @override
   ObservationNote addObservationNote(ObservationNote note) {
-    final tempId = note.id.isEmpty
-        ? 'tmp_obs_${DateTime.now().microsecondsSinceEpoch}'
-        : note.id;
-    final optimistic = ObservationNote(
-      id: tempId,
+    final id = note.id.isEmpty ? UuidV4.generate() : note.id;
+    final created = ObservationNote(
+      id: id,
       petId: note.petId,
       tag: note.tag,
       loggedByNickname: note.loggedByNickname,
       recordedAt: note.recordedAt,
+      memo: note.memo,
     );
-    _observationNotes = [optimistic, ..._observationNotes];
+    _observationNotes = [created, ..._observationNotes];
 
     unawaited(
-      _client
-          .from('observation_notes')
-          .insert({
-            'pet_id': note.petId,
-            'tag': note.tag.value,
-            'logged_by_nickname': note.loggedByNickname,
-            'recorded_at': note.recordedAt.toIso8601String(),
-          })
-          .select()
-          .single()
-          .then((row) {
-            final saved = _observationNoteFromJson(row);
-            _observationNotes = _observationNotes
-                .map((n) => n.id == tempId ? saved : n)
-                .toList();
-          }),
+      _client.from('observation_notes').insert({
+        'id': created.id,
+        'pet_id': created.petId,
+        'tag': created.tag.value,
+        'logged_by_nickname': created.loggedByNickname,
+        'recorded_at': created.recordedAt.toIso8601String(),
+        if (created.memo != null) 'memo': created.memo,
+      }),
     );
 
-    return optimistic;
+    return created;
   }
 
   @override
@@ -434,9 +594,50 @@ class SupabasePetDoseRepository implements PetDoseRepository {
     if (idx == -1) return null;
     final removed = _observationNotes[idx];
     _observationNotes = List.of(_observationNotes)..removeAt(idx);
-    if (!noteId.startsWith('tmp_')) {
-      unawaited(_client.from('observation_notes').delete().eq('id', noteId));
+    unawaited(_client.from('observation_notes').delete().eq('id', noteId));
+    return removed;
+  }
+
+  @override
+  List<VitalRecord> getVitalRecordsForPet(String petId) {
+    final records = _vitalRecords.where((v) => v.petId == petId).toList()
+      ..sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
+    return List.unmodifiable(records);
+  }
+
+  @override
+  VitalRecord addVitalRecord(VitalRecord record) {
+    final id = record.id.isEmpty ? UuidV4.generate() : record.id;
+    final created = record.copyWith(id: id);
+    _vitalRecords = [created, ..._vitalRecords];
+    if (created.type == VitalType.weight) {
+      final pet = getPetById(created.petId);
+      if (pet != null) {
+        updatePet(pet.copyWith(weightKg: created.value));
+      }
     }
+    unawaited(
+      _client.from('vital_records').insert({
+        'id': created.id,
+        'pet_id': created.petId,
+        'type': created.type.value,
+        'value': created.value,
+        'logged_by_nickname': created.loggedByNickname,
+        'recorded_at': created.recordedAt.toIso8601String(),
+        if (created.contextTag != null) 'context_tag': created.contextTag,
+        if (created.memo != null) 'memo': created.memo,
+      }),
+    );
+    return created;
+  }
+
+  @override
+  VitalRecord? removeVitalRecord(String recordId) {
+    final idx = _vitalRecords.indexWhere((v) => v.id == recordId);
+    if (idx == -1) return null;
+    final removed = _vitalRecords[idx];
+    _vitalRecords = List.of(_vitalRecords)..removeAt(idx);
+    unawaited(_client.from('vital_records').delete().eq('id', recordId));
     return removed;
   }
 
@@ -444,15 +645,5 @@ class SupabasePetDoseRepository implements PetDoseRepository {
   void dispose() {
     _channel?.unsubscribe();
     _remoteChangeController.close();
-  }
-
-  ObservationNote _observationNoteFromJson(Map<String, dynamic> json) {
-    return ObservationNote(
-      id: json['id'] as String,
-      petId: json['pet_id'] as String,
-      tag: SymptomTag.fromValue(json['tag'] as String) ?? SymptomTag.vomiting,
-      loggedByNickname: json['logged_by_nickname'] as String,
-      recordedAt: DateTime.parse(json['recorded_at'] as String),
-    );
   }
 }

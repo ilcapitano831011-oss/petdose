@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/models/models.dart';
 import '../../event_bus/event_bus_layer.dart';
 import '../screens/add_medication_screen.dart';
 import '../screens/home_screen.dart';
+import '../screens/onboarding_screen.dart';
 import '../theme/app_theme.dart';
 
 /// [View Layer] 하단 탭 없는 원페이지(One-Page) 루트 셸 및 EventBus 전역 스낵바 호스트
@@ -171,12 +173,123 @@ class _MainShellState extends State<MainShell> {
             ),
           );
 
+      case PetAddedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('${event.pet.name} 프로필이 등록되었어요.'),
+            ),
+          );
+
+      case PetUpdatedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('${event.pet.name} 프로필이 수정되었어요.'),
+            ),
+          );
+
+      case PetDeletedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('${event.pet.name} 프로필이 삭제되었어요.'),
+            ),
+          );
+
+      case MedicationUpdatedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('${event.medication.name} 정보가 수정되었어요.'),
+            ),
+          );
+
+      case MedicationDeletedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('${event.medication.name}이(가) 삭제되었어요.'),
+            ),
+          );
+
+      case MedicationRefilledEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              backgroundColor: AppColors.emeraldDark,
+              content: Text(
+                '${event.medication.name} 재고가 보충되었어요 (잔여 ${event.medication.formattedStock}).',
+              ),
+            ),
+          );
+
+      case MemberNicknameUpdatedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('내 호칭이 "${event.member.nickname}"(으)로 변경되었어요.'),
+            ),
+          );
+
+      case VitalRecordAddedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text(
+                '${event.record.type.labelKo} ${event.record.formattedValue} 기록이 저장되었어요.',
+              ),
+            ),
+          );
+
+      case SocialAccountLinkedEvent():
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              backgroundColor: AppColors.emeraldDark,
+              content: Text('${event.provider.labelKo} 계정 백업이 연동되었어요.'),
+            ),
+          );
+
+      case FamilyRemoteSyncEvent():
+        if (event.summaryMessage != null) {
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                duration: const Duration(seconds: 3),
+                backgroundColor: AppColors.emeraldDark,
+                content: Text(event.summaryMessage!),
+              ),
+            );
+        }
+
       case LowStockAlertEvent():
       case ObservationNoteRemovedEvent():
       case PetSwitchedEvent():
       case CurrentMemberSwitchedEvent():
-      case FamilyRemoteSyncEvent():
       case RemindersUpdatedEvent():
+      case DateChangedEvent():
+      case VitalRecordRemovedEvent():
+      case PreferencesUpdatedEvent():
         break;
     }
   }
@@ -189,14 +302,29 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
+  void _openEditMedication(Medication medication) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AddMedicationScreen(
+          controller: widget.controller,
+          existingMedication: medication,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
+        if (widget.controller.needsOnboarding) {
+          return OnboardingScreen(controller: widget.controller);
+        }
         return HomeScreen(
           controller: widget.controller,
           onOpenAddMedication: _openAddMedication,
+          onOpenEditMedication: _openEditMedication,
         );
       },
     );

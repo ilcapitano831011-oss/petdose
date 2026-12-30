@@ -42,7 +42,16 @@ class ReportService {
       final dailyExpected = med.scheduledDosesPerDay;
       if (dailyExpected == 0) continue; // 수시(PRN) 약품은 정기 이행률 모수에서 제외
 
-      final expected = dailyExpected * reportWindowDays;
+      // 30일 기간 동안 매일 순회하여 격일/특정 요일 약품의 정확한 예정 횟수를 산출
+      int expected = 0;
+      for (int dayOffset = 0; dayOffset < reportWindowDays; dayOffset++) {
+        final day = periodStart.add(Duration(days: dayOffset));
+        if (med.isScheduledOn(day)) {
+          expected += dailyExpected;
+        }
+      }
+      if (expected == 0) continue;
+
       final completed = windowLogs
           .where((l) =>
               l.medicationId == med.id && (l.scheduleSlot?.isScheduled ?? true))
@@ -80,6 +89,11 @@ class ReportService {
         .where((n) => !n.recordedAt.isBefore(periodStart))
         .toList();
 
+    final vitals = repository
+        .getVitalRecordsForPet(petId)
+        .where((v) => !v.recordedAt.isBefore(periodStart))
+        .toList();
+
     final symptomCounts = <SymptomTag, int>{};
     for (final note in notes) {
       symptomCounts[note.tag] = (symptomCounts[note.tag] ?? 0) + 1;
@@ -103,6 +117,11 @@ class ReportService {
       recommendedNextSite: recommendedNextSite,
       symptomTagCounts: symptomCounts,
       recentNotes: notes,
+      recentDoseLogs: windowLogs,
+      medicationNameById: {
+        for (final med in medications) med.id: med.name,
+      },
+      recentVitals: vitals,
     );
   }
 }

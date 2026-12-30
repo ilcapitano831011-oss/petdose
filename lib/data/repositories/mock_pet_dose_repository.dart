@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../models/models.dart';
 import 'pet_dose_repository.dart';
 
@@ -17,6 +19,7 @@ class MockPetDoseRepository implements PetDoseRepository {
   late List<Medication> _medications;
   late List<DoseLog> _doseLogs;
   late List<ObservationNote> _observationNotes;
+  late List<VitalRecord> _vitalRecords;
   int _idCounter = 1000;
 
   String nextId(String prefix) => '${prefix}_${_idCounter++}';
@@ -163,6 +166,7 @@ class MockPetDoseRepository implements PetDoseRepository {
 
     _doseLogs = [];
     _observationNotes = [];
+    _vitalRecords = [];
 
     final today = DateTime(_now.year, _now.month, _now.day);
     final siteRotation = [
@@ -375,6 +379,49 @@ class MockPetDoseRepository implements PetDoseRepository {
         recordedAt: today.subtract(const Duration(days: 10)).add(
               const Duration(hours: 6, minutes: 50),
             ),
+        memo: '아침 공복에 노란 위액 소량 구토',
+      ),
+    ]);
+
+    // 핵심 바이탈 샘플 기록 (당뇨 혈당 · 심장병 안정 시 호흡수 · 체중)
+    _vitalRecords.addAll([
+      VitalRecord(
+        id: 'vit_1',
+        petId: 'pet_choco',
+        type: VitalType.bloodGlucose,
+        value: 168,
+        loggedByNickname: '엄마',
+        recordedAt: today.subtract(const Duration(days: 1)).add(
+              const Duration(hours: 7, minutes: 50),
+            ),
+        contextTag: '인슐린 전',
+      ),
+      VitalRecord(
+        id: 'vit_2',
+        petId: 'pet_choco',
+        type: VitalType.respiratoryRate,
+        value: 22,
+        loggedByNickname: '아빠',
+        recordedAt: today.subtract(const Duration(days: 1)).add(
+              const Duration(hours: 22, minutes: 30),
+            ),
+        contextTag: '수면 중',
+      ),
+      VitalRecord(
+        id: 'vit_3',
+        petId: 'pet_choco',
+        type: VitalType.weight,
+        value: 5.4,
+        loggedByNickname: '엄마',
+        recordedAt: today.subtract(const Duration(days: 3)),
+      ),
+      VitalRecord(
+        id: 'vit_4',
+        petId: 'pet_nabi',
+        type: VitalType.weight,
+        value: 3.8,
+        loggedByNickname: '엄마',
+        recordedAt: today.subtract(const Duration(days: 2)),
       ),
     ]);
   }
@@ -384,6 +431,71 @@ class MockPetDoseRepository implements PetDoseRepository {
 
   @override
   Stream<void> get onRemoteChange => const Stream<void>.empty();
+
+  @override
+  String? get lastRemoteSyncSummary => null;
+
+  @override
+  Future<void> initializeFreshWorkspace({
+    required String nickname,
+    required Pet firstPet,
+    Medication? firstMedication,
+  }) async {
+    final trimmedNick = nickname.trim().isEmpty ? '보호자' : nickname.trim();
+    final famId = nextId('fam');
+    _family = Family(
+      id: famId,
+      inviteCode: _generate6CharCode(),
+      createdAt: DateTime.now(),
+    );
+    final member = FamilyMember(
+      id: nextId('mem'),
+      familyId: famId,
+      userId: nextId('user'),
+      nickname: trimmedNick,
+    );
+    _members = [member];
+    _currentMemberId = member.id;
+
+    final createdPet = firstPet.copyWith(
+      id: firstPet.id.isEmpty ? nextId('pet') : firstPet.id,
+      familyId: famId,
+    );
+    _pets = [createdPet];
+    _medications = [];
+    if (firstMedication != null) {
+      _medications = [
+        firstMedication.copyWith(
+          id: firstMedication.id.isEmpty ? nextId('med') : firstMedication.id,
+          petId: createdPet.id,
+        ),
+      ];
+    }
+    _doseLogs = [];
+    _observationNotes = [];
+    _vitalRecords = [
+      VitalRecord(
+        id: nextId('vit'),
+        petId: createdPet.id,
+        type: VitalType.weight,
+        value: createdPet.weightKg,
+        loggedByNickname: trimmedNick,
+        recordedAt: DateTime.now(),
+      ),
+    ];
+    onDataChanged();
+  }
+
+  @override
+  void loadDemoWorkspace() {
+    _seedInitialData();
+    onDataChanged();
+  }
+
+  @override
+  Future<bool> linkSocialProvider(SocialAuthProvider provider) async {
+    return true;
+  }
 
   @override
   Family getFamily() => _family;
@@ -403,7 +515,21 @@ class MockPetDoseRepository implements PetDoseRepository {
   void setCurrentMember(String memberId) {
     if (_members.any((m) => m.id == memberId)) {
       _currentMemberId = memberId;
+      onDataChanged();
     }
+  }
+
+  @override
+  FamilyMember updateMemberNickname(String nickname) {
+    final trimmed = nickname.trim();
+    final current = getCurrentMember();
+    if (trimmed.isEmpty || trimmed == current.nickname) {
+      return current;
+    }
+    final updated = current.copyWith(nickname: trimmed);
+    _members = _members.map((m) => m.id == current.id ? updated : m).toList();
+    onDataChanged();
+    return updated;
   }
 
   @override
@@ -423,6 +549,7 @@ class MockPetDoseRepository implements PetDoseRepository {
     );
     _members = [creator];
     _currentMemberId = creator.id;
+    onDataChanged();
     return _family;
   }
 
@@ -455,6 +582,7 @@ class MockPetDoseRepository implements PetDoseRepository {
       _members = [..._members, joined];
       _currentMemberId = joined.id;
     }
+    onDataChanged();
     return _family;
   }
 
@@ -482,9 +610,42 @@ class MockPetDoseRepository implements PetDoseRepository {
   }
 
   @override
+  Pet addPet(Pet pet) {
+    final created = pet.copyWith(
+      id: pet.id.isEmpty ? nextId('pet') : pet.id,
+      familyId: pet.familyId.isEmpty ? _family.id : pet.familyId,
+    );
+    _pets = [..._pets, created];
+    onDataChanged();
+    return created;
+  }
+
+  @override
   Pet updatePet(Pet pet) {
     _pets = _pets.map((p) => p.id == pet.id ? pet : p).toList();
+    onDataChanged();
     return pet;
+  }
+
+  @override
+  Pet? deletePet(String petId) {
+    if (_pets.length <= 1) return null; // 최소 1마리는 유지
+    final idx = _pets.indexWhere((p) => p.id == petId);
+    if (idx == -1) return null;
+    final removed = _pets[idx];
+    final removedMedIds = _medications
+        .where((m) => m.petId == petId)
+        .map((m) => m.id)
+        .toSet();
+    _pets = List.of(_pets)..removeAt(idx);
+    _medications = _medications.where((m) => m.petId != petId).toList();
+    _doseLogs =
+        _doseLogs.where((l) => !removedMedIds.contains(l.medicationId)).toList();
+    _observationNotes =
+        _observationNotes.where((n) => n.petId != petId).toList();
+    _vitalRecords = _vitalRecords.where((v) => v.petId != petId).toList();
+    onDataChanged();
+    return removed;
   }
 
   @override
@@ -508,6 +669,7 @@ class MockPetDoseRepository implements PetDoseRepository {
         ? medication.copyWith(id: nextId('med'))
         : medication;
     _medications = [..._medications, created];
+    onDataChanged();
     return created;
   }
 
@@ -516,7 +678,19 @@ class MockPetDoseRepository implements PetDoseRepository {
     _medications = _medications
         .map((m) => m.id == medication.id ? medication : m)
         .toList();
+    onDataChanged();
     return medication;
+  }
+
+  @override
+  Medication? deleteMedication(String medicationId) {
+    final idx = _medications.indexWhere((m) => m.id == medicationId);
+    if (idx == -1) return null;
+    final removed = _medications[idx];
+    _medications = List.of(_medications)..removeAt(idx);
+    _doseLogs = _doseLogs.where((l) => l.medicationId != medicationId).toList();
+    onDataChanged();
+    return removed;
   }
 
   @override
@@ -544,6 +718,7 @@ class MockPetDoseRepository implements PetDoseRepository {
   DoseLog addDoseLog(DoseLog log) {
     final created = log.id.isEmpty ? log.copyWith(id: nextId('log')) : log;
     _doseLogs = [..._doseLogs, created];
+    onDataChanged();
     return created;
   }
 
@@ -553,6 +728,7 @@ class MockPetDoseRepository implements PetDoseRepository {
     if (idx == -1) return null;
     final removed = _doseLogs[idx];
     _doseLogs = List.of(_doseLogs)..removeAt(idx);
+    onDataChanged();
     return removed;
   }
 
@@ -572,9 +748,11 @@ class MockPetDoseRepository implements PetDoseRepository {
             tag: note.tag,
             loggedByNickname: note.loggedByNickname,
             recordedAt: note.recordedAt,
+            memo: note.memo,
           )
         : note;
     _observationNotes = [..._observationNotes, created];
+    onDataChanged();
     return created;
   }
 
@@ -584,7 +762,103 @@ class MockPetDoseRepository implements PetDoseRepository {
     if (idx == -1) return null;
     final removed = _observationNotes[idx];
     _observationNotes = List.of(_observationNotes)..removeAt(idx);
+    onDataChanged();
     return removed;
+  }
+
+  @override
+  List<VitalRecord> getVitalRecordsForPet(String petId) {
+    final records = _vitalRecords.where((v) => v.petId == petId).toList()
+      ..sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
+    return List.unmodifiable(records);
+  }
+
+  @override
+  VitalRecord addVitalRecord(VitalRecord record) {
+    final created =
+        record.id.isEmpty ? record.copyWith(id: nextId('vit')) : record;
+    _vitalRecords = [created, ..._vitalRecords];
+    if (created.type == VitalType.weight) {
+      final pet = getPetById(created.petId);
+      if (pet != null) {
+        updatePet(pet.copyWith(weightKg: created.value));
+      }
+    }
+    onDataChanged();
+    return created;
+  }
+
+  @override
+  VitalRecord? removeVitalRecord(String recordId) {
+    final idx = _vitalRecords.indexWhere((v) => v.id == recordId);
+    if (idx == -1) return null;
+    final removed = _vitalRecords[idx];
+    _vitalRecords = List.of(_vitalRecords)..removeAt(idx);
+    onDataChanged();
+    return removed;
+  }
+
+  /// 하위 클래스(로컬 영속 저장소)에서 변경 시 디스크/스토리지에 저장하기 위한 훅
+  void onDataChanged() {}
+
+  /// 현재 전체 상태를 JSON 문자열로 직렬화
+  String exportSnapshotJson() {
+    return jsonEncode({
+      'id_counter': _idCounter,
+      'family': _family.toJson(),
+      'members': _members.map((e) => e.toJson()).toList(),
+      'current_member_id': _currentMemberId,
+      'pets': _pets.map((e) => e.toJson()).toList(),
+      'medications': _medications.map((e) => e.toJson()).toList(),
+      'dose_logs': _doseLogs.map((e) => e.toJson()).toList(),
+      'observation_notes': _observationNotes.map((e) => e.toJson()).toList(),
+      'vital_records': _vitalRecords.map((e) => e.toJson()).toList(),
+    });
+  }
+
+  /// JSON 스냅샷으로부터 전체 상태 복원 (손상 시 false 반환하고 시드 유지)
+  bool restoreSnapshotJson(String rawJson) {
+    try {
+      final map = jsonDecode(rawJson) as Map<String, dynamic>;
+      final restoredPets = (map['pets'] as List<dynamic>)
+          .map((e) => Pet.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      final restoredMembers = (map['members'] as List<dynamic>)
+          .map(
+            (e) => FamilyMember.fromJson(Map<String, dynamic>.from(e as Map)),
+          )
+          .toList();
+      if (restoredPets.isEmpty || restoredMembers.isEmpty) {
+        return false;
+      }
+
+      _idCounter = (map['id_counter'] as num?)?.toInt() ?? 1000;
+      _family = Family.fromJson(
+        Map<String, dynamic>.from(map['family'] as Map),
+      );
+      _members = restoredMembers;
+      _currentMemberId = (map['current_member_id'] as String?) ??
+          restoredMembers.first.id;
+      _pets = restoredPets;
+      _medications = (map['medications'] as List<dynamic>)
+          .map((e) => Medication.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      _doseLogs = (map['dose_logs'] as List<dynamic>)
+          .map((e) => DoseLog.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      _observationNotes = (map['observation_notes'] as List<dynamic>)
+          .map(
+            (e) => ObservationNote.fromJson(Map<String, dynamic>.from(e as Map)),
+          )
+          .toList();
+      final rawVitals = map['vital_records'] as List<dynamic>? ?? const [];
+      _vitalRecords = rawVitals
+          .map((e) => VitalRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override

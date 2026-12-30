@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -29,9 +30,15 @@ abstract class NotificationGateway {
 class LocalNotificationGateway implements NotificationGateway {
   LocalNotificationGateway({
     FlutterLocalNotificationsPlugin? plugin,
-  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+    this._prefs,
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin() {
+    _enabled = _prefs?.getBool(_enabledStorageKey) ?? true;
+  }
+
+  static const String _enabledStorageKey = 'petdose_notifications_enabled_v1';
 
   final FlutterLocalNotificationsPlugin _plugin;
+  final SharedPreferences? _prefs;
   bool _initialized = false;
   bool _enabled = true;
   final Set<int> _scheduledIds = {};
@@ -63,6 +70,7 @@ class LocalNotificationGateway implements NotificationGateway {
     if (_initialized) return;
     try {
       tz_data.initializeTimeZones();
+      _configureLocalTimeZone();
       const androidSettings =
           AndroidInitializationSettings('@mipmap/ic_launcher');
       const darwinSettings = DarwinInitializationSettings(
@@ -92,10 +100,30 @@ class LocalNotificationGateway implements NotificationGateway {
   @override
   Future<bool> setEnabled(bool enabled) async {
     _enabled = enabled;
+    await _prefs?.setBool(_enabledStorageKey, enabled);
     if (!enabled) {
       await cancelAll();
     }
     return _enabled;
+  }
+
+  /// 기기의 실제 로컬 UTC 오프셋(예: KST UTC+9)에 맞는 타임존 위치를 설정한다.
+  void _configureLocalTimeZone() {
+    try {
+      final offset = DateTime.now().timeZoneOffset;
+      if (offset == const Duration(hours: 9)) {
+        tz.setLocalLocation(tz.getLocation('Asia/Seoul'));
+        return;
+      }
+      for (final location in tz.timeZoneDatabase.locations.values) {
+        if (location.currentTimeZone.offset == offset) {
+          tz.setLocalLocation(location);
+          return;
+        }
+      }
+    } catch (_) {
+      // 타임존 DB 매칭 실패 시 기본 tz.local 유지
+    }
   }
 
   @override

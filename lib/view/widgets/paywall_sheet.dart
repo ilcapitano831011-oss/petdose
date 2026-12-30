@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/models.dart';
@@ -154,18 +155,18 @@ class _PaywallSheetState extends State<PaywallSheet> {
               child: const Column(
                 children: [
                   _BenefitRow(
-                    title: '반려동물 · 약품 무제한 등록',
-                    subtitle: '무료: 1마리 · 약 2개 제한 → Pro 무제한',
+                    title: '다둥이 반려동물 · 약품 무제한 등록',
+                    subtitle: '무료: 1마리 · 약 5개 무료 → Pro 다둥이·약품 무제한',
                   ),
                   SizedBox(height: 10),
                   _BenefitRow(
-                    title: '가족 무제한 실시간 동기화',
-                    subtitle: '엄마·아빠·가족 전원 실시간 중복 투약 방지',
+                    title: '가족 무제한 실시간 동기화 & 원격 푸시',
+                    subtitle: '엄마·아빠·가족 전원 실시간 중복 투약 방지 알림',
                   ),
                   SizedBox(height: 10),
                   _BenefitRow(
-                    title: '수의사 제출용 1페이지 PDF 리포트',
-                    subtitle: '30일 이행률·주사 분포·증상 메모 즉시 저장/공유',
+                    title: '수의사 제출용 1페이지 PDF · QR 리포트',
+                    subtitle: '30일 이행률·주사 분포·바이탈·증상 메모 즉시 공유',
                   ),
                   SizedBox(height: 10),
                   _BenefitRow(
@@ -208,26 +209,28 @@ class _PaywallSheetState extends State<PaywallSheet> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  key: const ValueKey('reset_free_button'),
-                  onPressed: _isProcessing ? null : _handleResetFree,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.textSecondary,
-                    side: const BorderSide(color: AppColors.border),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+              if (kDebugMode) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    key: const ValueKey('reset_free_button'),
+                    onPressed: _isProcessing ? null : _handleResetFree,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textSecondary,
+                      side: const BorderSide(color: AppColors.border),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text(
+                      '무료 플랜으로 전환 (디버그 전용)',
+                      style: TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
-                  child: const Text(
-                    '무료 플랜으로 전환 (테스트용)',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
                 ),
-              ),
+              ],
             ] else ...[
               // 연간 구독 (주력) vs 월간 구독 선택 카드
               for (final plan in SubscriptionPlan.values) ...[
@@ -291,7 +294,7 @@ class _PaywallSheetState extends State<PaywallSheet> {
                     style: TextStyle(color: AppColors.textTertiary),
                   ),
                   const Text(
-                    '무료 체험 중 언제든 위약금 없이 해지',
+                    '무료 체험 중 언제든 위약금 없이 해지 · 이용약관 · 개인정보처리방침',
                     style: TextStyle(
                       fontSize: 11,
                       color: AppColors.textTertiary,

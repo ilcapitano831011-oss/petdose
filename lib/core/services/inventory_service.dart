@@ -8,19 +8,33 @@ class InventoryService {
   /// 재고 경고 임계값 (남은 재고가 3일 치 이하일 때 경고 배지/알림)
   static const double lowStockDaysThreshold = 3.0;
 
-  /// 투약 완료 시 재고 차감 (0 미만으로 내려가지 않도록 보정)
-  Medication deductStock(Medication medication) {
+  /// 투약 완료 시 재고 차감 (실제 투여량 [amount] 지정 시 해당 양만큼, 미지정 시 처방량 차감)
+  Medication deductStock(Medication medication, {double? amount}) {
+    final deduction = (amount != null && amount > 0)
+        ? amount
+        : medication.dosageAmount;
     final nextStock =
-        (medication.stockRemaining - medication.dosageAmount).clamp(0.0, double.infinity);
+        (medication.stockRemaining - deduction).clamp(0.0, double.infinity);
     // 부동소수점 오차 보정 (소수점 2자리 반올림)
     final rounded = (nextStock * 100).round() / 100;
     return medication.copyWith(stockRemaining: rounded);
   }
 
   /// 실행 취소(Undo) 시 차감된 재고 복원
-  Medication restoreStock(Medication medication) {
-    final restored = medication.stockRemaining + medication.dosageAmount;
+  Medication restoreStock(Medication medication, {double? amount}) {
+    final addition = (amount != null && amount > 0)
+        ? amount
+        : medication.dosageAmount;
+    final restored = medication.stockRemaining + addition;
     final rounded = (restored * 100).round() / 100;
+    return medication.copyWith(stockRemaining: rounded);
+  }
+
+  /// 재처방/구매 시 재고 보충(리필)
+  Medication refillStock(Medication medication, double addedAmount) {
+    if (addedAmount <= 0) return medication;
+    final nextStock = medication.stockRemaining + addedAmount;
+    final rounded = (nextStock * 100).round() / 100;
     return medication.copyWith(stockRemaining: rounded);
   }
 
@@ -30,13 +44,13 @@ class InventoryService {
     return (medication.stockRemaining / medication.dosageAmount).floor();
   }
 
-  /// 하루 정기 투약 횟수 기준 남은 일수 (수시 약품은 null 반환)
+  /// 반복 주기(매일/격일/특정 요일)를 반영한 1일 평균 소비량 기준 남은 일수 (수시 약품은 null 반환)
   double? calculateDaysRemaining(Medication medication) {
-    final dailyDoses = medication.scheduledDosesPerDay;
-    if (dailyDoses <= 0 || medication.dosageAmount <= 0) {
+    final avgDailyDoses = medication.averageDailyScheduledDoses;
+    if (avgDailyDoses <= 0 || medication.dosageAmount <= 0) {
       return null;
     }
-    final dailyUsage = dailyDoses * medication.dosageAmount;
+    final dailyUsage = avgDailyDoses * medication.dosageAmount;
     return medication.stockRemaining / dailyUsage;
   }
 

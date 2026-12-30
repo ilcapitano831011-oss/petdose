@@ -24,9 +24,37 @@ abstract final class AppColors {
   static const Color coralSoft = Color(0xFFFEF2F2);
   static const Color coralBorder = Color(0xFFFECACA);
 
+  // 지연(놓친) 투약: 앰버
+  static const Color amber = Color(0xFFF59E0B);
+  static const Color amberDark = Color(0xFFB45309);
+  static const Color amberSoft = Color(0xFFFFFBEB);
+  static const Color amberBorder = Color(0xFFFDE68A);
+
   // 피하수액/주사 보조 블루 (절제된 메디컬 포인트)
   static const Color medicalBlue = Color(0xFF2563EB);
   static const Color medicalBlueSoft = Color(0xFFEFF6FF);
+
+  // 야간 간병 다크모드 팔레트
+  static const Color darkBackground = Color(0xFF0F141B);
+  static const Color darkSurface = Color(0xFF171E28);
+  static const Color darkSurfaceSubtle = Color(0xFF222B38);
+  static const Color darkBorder = Color(0xFF2B3646);
+  static const Color darkTextPrimary = Color(0xFFF3F4F6);
+  static const Color darkTextSecondary = Color(0xFF9CA3AF);
+}
+
+/// 라이트/다크 모드에 자동 대응하는 시맨틱 컬러 헬퍼
+extension AppThemeContext on BuildContext {
+  bool get isDarkMode => Theme.of(this).brightness == Brightness.dark;
+  Color get appBg => isDarkMode ? AppColors.darkBackground : AppColors.background;
+  Color get appSurface => isDarkMode ? AppColors.darkSurface : AppColors.surface;
+  Color get appSurfaceSubtle =>
+      isDarkMode ? AppColors.darkSurfaceSubtle : AppColors.surfaceSubtle;
+  Color get appBorder => isDarkMode ? AppColors.darkBorder : AppColors.border;
+  Color get appTextPrimary =>
+      isDarkMode ? AppColors.darkTextPrimary : AppColors.textPrimary;
+  Color get appTextSecondary =>
+      isDarkMode ? AppColors.darkTextSecondary : AppColors.textSecondary;
 }
 
 /// 앱 전역 테마 정의
@@ -124,6 +152,89 @@ abstract final class AppTheme {
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: AppColors.textPrimary, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.coral),
+        ),
+      ),
+    );
+  }
+
+  /// 야간 간병(새벽 투약·인슐린)을 위한 눈부심 억제 다크 테마
+  static ThemeData buildDark() {
+    const colorScheme = ColorScheme.dark(
+      primary: AppColors.emerald,
+      onPrimary: Colors.white,
+      secondary: AppColors.emerald,
+      onSecondary: Colors.white,
+      error: AppColors.coral,
+      onError: Colors.white,
+      surface: AppColors.darkSurface,
+      onSurface: AppColors.darkTextPrimary,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: AppColors.darkBackground,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: AppColors.darkBackground,
+        foregroundColor: AppColors.darkTextPrimary,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          color: AppColors.darkTextPrimary,
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.5,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: AppColors.darkSurface,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: AppColors.darkBorder, width: 1),
+        ),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: AppColors.darkBorder,
+        thickness: 1,
+        space: 1,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: AppColors.darkSurfaceSubtle,
+        contentTextStyle: const TextStyle(
+          color: AppColors.darkTextPrimary,
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+        actionTextColor: AppColors.emerald,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.darkSurface,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.darkBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.darkBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.emerald, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),

@@ -136,7 +136,12 @@ class FamilyJoinedEvent extends AppEvent {
 
 /// Supabase Realtime을 통해 다른 가족 기기의 변경사항이 도착했을 때 발생
 class FamilyRemoteSyncEvent extends AppEvent {
-  FamilyRemoteSyncEvent({super.occurredAt});
+  FamilyRemoteSyncEvent({
+    this.summaryMessage,
+    super.occurredAt,
+  });
+
+  final String? summaryMessage;
 }
 
 /// 구독 상태(무료 ↔ Pro) 변경 이벤트
@@ -169,4 +174,126 @@ class PdfExportedEvent extends AppEvent {
   });
 
   final String petName;
+}
+
+/// 반려동물 추가 이벤트
+class PetAddedEvent extends AppEvent {
+  PetAddedEvent({
+    required this.pet,
+    super.occurredAt,
+  });
+
+  final Pet pet;
+}
+
+/// 반려동물 정보 수정 이벤트
+class PetUpdatedEvent extends AppEvent {
+  PetUpdatedEvent({
+    required this.pet,
+    super.occurredAt,
+  });
+
+  final Pet pet;
+}
+
+/// 반려동물 삭제 이벤트
+class PetDeletedEvent extends AppEvent {
+  PetDeletedEvent({
+    required this.pet,
+    super.occurredAt,
+  });
+
+  final Pet pet;
+}
+
+/// 기존 약품 수정 이벤트
+class MedicationUpdatedEvent extends AppEvent {
+  MedicationUpdatedEvent({
+    required this.medication,
+    super.occurredAt,
+  });
+
+  final Medication medication;
+}
+
+/// 약품 삭제 이벤트
+class MedicationDeletedEvent extends AppEvent {
+  MedicationDeletedEvent({
+    required this.medication,
+    super.occurredAt,
+  });
+
+  final Medication medication;
+}
+
+/// 약품 재고 보충(리필) 이벤트
+class MedicationRefilledEvent extends AppEvent {
+  MedicationRefilledEvent({
+    required this.medication,
+    required this.addedAmount,
+    super.occurredAt,
+  });
+
+  final Medication medication;
+  final double addedAmount;
+}
+
+/// 현재 사용자 호칭(닉네임) 변경 이벤트
+class MemberNicknameUpdatedEvent extends AppEvent {
+  MemberNicknameUpdatedEvent({
+    required this.member,
+    super.occurredAt,
+  });
+
+  final FamilyMember member;
+}
+
+/// 조회 날짜 변경 이벤트 (어제/오늘/지난 날짜 탐색)
+class DateChangedEvent extends AppEvent {
+  DateChangedEvent({
+    required this.selectedDate,
+    super.occurredAt,
+  });
+
+  final DateTime selectedDate;
+}
+
+/// 바이탈(혈당/호흡수/체중) 기록 추가 이벤트
+class VitalRecordAddedEvent extends AppEvent {
+  VitalRecordAddedEvent({
+    required this.record,
+    super.occurredAt,
+  });
+
+  final VitalRecord record;
+}
+
+/// 바이탈 기록 삭제 이벤트
+class VitalRecordRemovedEvent extends AppEvent {
+  VitalRecordRemovedEvent({
+    required this.record,
+    super.occurredAt,
+  });
+
+  final VitalRecord record;
+}
+
+/// 앱 환경 설정(다크모드/큰 글씨/바이탈 표시/온보딩) 변경 이벤트
+class PreferencesUpdatedEvent extends AppEvent {
+  PreferencesUpdatedEvent({
+    required this.preferences,
+    super.occurredAt,
+  });
+
+  final AppPreferences preferences;
+}
+
+/// 소셜 계정 연동 완료 이벤트
+class SocialAccountLinkedEvent extends AppEvent {
+  SocialAccountLinkedEvent({
+    required this.provider,
+    super.occurredAt,
+  });
+
+  final SocialAuthProvider provider;
 }

@@ -84,6 +84,42 @@ class _FamilyShareSheetState extends State<FamilyShareSheet> {
     setState(() => _isJoining = false);
   }
 
+  Future<void> _handleEditNickname(String currentNickname) async {
+    final editController = TextEditingController(text: currentNickname);
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('내 호칭 변경'),
+        content: TextField(
+          key: const ValueKey('edit_nickname_dialog_field'),
+          controller: editController,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: '예: 엄마, 아빠, 언니',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(editController.text.trim()),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.textPrimary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('저장'),
+          ),
+        ],
+      ),
+    );
+    editController.dispose();
+    if (updated != null && updated.isNotEmpty) {
+      widget.controller.updateMyNickname(updated);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -240,14 +276,41 @@ class _FamilyShareSheetState extends State<FamilyShareSheet> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 가족 구성원 목록 (체험 모드에서는 탭해서 기록자 전환 가능)
-                  Text(
-                    '참여 중인 가족 (${members.length}명)',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
+                  // 가족 구성원 목록 (체험 모드에서는 탭해서 기록자 전환 + 내 호칭 변경)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '참여 중인 가족 (${members.length}명)',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('edit_my_nickname_button'),
+                        onPressed: () => _handleEditNickname(current.nickname),
+                        icon: const Icon(Icons.edit_outlined, size: 14),
+                        label: const Text(
+                          '내 호칭 변경',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.textSecondary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   Wrap(

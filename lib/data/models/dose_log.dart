@@ -55,6 +55,8 @@ class DoseLog {
     this.scheduleSlot,
     this.injectionSite,
     this.symptomTags = const [],
+    this.actualDosage,
+    this.memo,
   });
 
   final String id;
@@ -65,6 +67,12 @@ class DoseLog {
   final InjectionSite? injectionSite;
   final List<SymptomTag> symptomTags;
 
+  /// 실제 투여량 (예: 피하수액 100ml 처방 중 60ml만 맞은 경우). null이면 기본 처방량 사용.
+  final double? actualDosage;
+
+  /// 투약 시 1줄 메모 (예: "식사 절반만 먹어서 인슐린 감량")
+  final String? memo;
+
   DoseLog copyWith({
     String? id,
     String? medicationId,
@@ -73,6 +81,8 @@ class DoseLog {
     ScheduleSlot? scheduleSlot,
     InjectionSite? injectionSite,
     List<SymptomTag>? symptomTags,
+    double? actualDosage,
+    String? memo,
   }) {
     return DoseLog(
       id: id ?? this.id,
@@ -82,6 +92,8 @@ class DoseLog {
       scheduleSlot: scheduleSlot ?? this.scheduleSlot,
       injectionSite: injectionSite ?? this.injectionSite,
       symptomTags: symptomTags ?? this.symptomTags,
+      actualDosage: actualDosage ?? this.actualDosage,
+      memo: memo ?? this.memo,
     );
   }
 
@@ -101,6 +113,8 @@ class DoseLog {
           .map((e) => SymptomTag.fromValue(e as String))
           .whereType<SymptomTag>()
           .toList(),
+      actualDosage: (json['actual_dosage'] as num?)?.toDouble(),
+      memo: json['memo'] as String?,
     );
   }
 
@@ -113,6 +127,8 @@ class DoseLog {
       if (scheduleSlot != null) 'schedule_slot': scheduleSlot!.value,
       'injection_site': injectionSite?.value,
       'symptom_tags': symptomTags.map((e) => e.value).toList(),
+      if (actualDosage != null) 'actual_dosage': actualDosage,
+      if (memo != null && memo!.isNotEmpty) 'memo': memo,
     };
   }
 }
@@ -125,6 +141,7 @@ class ObservationNote {
     required this.tag,
     required this.loggedByNickname,
     required this.recordedAt,
+    this.memo,
   });
 
   final String id;
@@ -132,4 +149,27 @@ class ObservationNote {
   final SymptomTag tag;
   final String loggedByNickname;
   final DateTime recordedAt;
+  final String? memo;
+
+  factory ObservationNote.fromJson(Map<String, dynamic> json) {
+    return ObservationNote(
+      id: json['id'] as String,
+      petId: json['pet_id'] as String,
+      tag: SymptomTag.fromValue(json['tag'] as String) ?? SymptomTag.vomiting,
+      loggedByNickname: json['logged_by_nickname'] as String,
+      recordedAt: DateTime.parse(json['recorded_at'] as String),
+      memo: json['memo'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'pet_id': petId,
+      'tag': tag.value,
+      'logged_by_nickname': loggedByNickname,
+      'recorded_at': recordedAt.toIso8601String(),
+      if (memo != null && memo!.isNotEmpty) 'memo': memo,
+    };
+  }
 }

@@ -41,6 +41,20 @@ class FamilyMember {
   final String userId;
   final String nickname;
 
+  FamilyMember copyWith({
+    String? id,
+    String? familyId,
+    String? userId,
+    String? nickname,
+  }) {
+    return FamilyMember(
+      id: id ?? this.id,
+      familyId: familyId ?? this.familyId,
+      userId: userId ?? this.userId,
+      nickname: nickname ?? this.nickname,
+    );
+  }
+
   factory FamilyMember.fromJson(Map<String, dynamic> json) {
     return FamilyMember(
       id: json['id'] as String,
